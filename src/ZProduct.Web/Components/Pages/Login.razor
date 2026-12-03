@@ -1,0 +1,63 @@
+@page "/login"
+@attribute [AllowAnonymous]
+@layout AuthLayout
+@using Microsoft.AspNetCore.Authorization
+@inject IAutenticacionService Autenticacion
+@inject NavigationManager Navigation
+
+<PageTitle>Iniciar sesión · ZProduct</PageTitle>
+
+<div class="auth-page">
+    <section class="auth-brand" aria-label="ZProduct">
+        <img class="auth-logo" src="/img/logo-blanco.png" alt="ZProduct" />
+        <p>Sistema de Punto de Venta</p>
+        <span class="auth-divider"></span>
+        <p class="auth-tagline">Sencillo. Rápido. Eficiente.</p>
+        <small>© @DateTime.Now.Year ZProduct</small>
+    </section>
+
+    <section class="auth-panel">
+        <div class="auth-card">
+            <p class="auth-eyebrow">ACCESO AL SISTEMA</p>
+            <h1>Iniciar Sesión</h1>
+            <p class="auth-description">Ingresa tus credenciales para continuar.</p>
+
+            @if (!string.IsNullOrWhiteSpace(MensajeError))
+            {
+                <div class="auth-alert" role="alert">@MensajeError</div>
+            }
+
+            <form action="/auth/login" method="post" class="auth-form">
+                <AntiforgeryToken />
+                <label for="username">Usuario</label>
+                <input id="username" name="username" type="text" placeholder="Ingresa tu usuario"
+                       autocomplete="username" maxlength="50" required autofocus />
+
+                <label for="password">Contraseña</label>
+                <input id="password" name="password" type="password" placeholder="Ingresa tu contraseña"
+                       autocomplete="current-password" required />
+
+                <button type="submit" class="auth-submit" data-loading-label="Validando…">Entrar</button>
+            </form>
+        </div>
+    </section>
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "error")]
+    public string? Error { get; set; }
+
+    private string? MensajeError => Error switch
+    {
+        "invalid" => "El usuario o la contraseña no son correctos.",
+        "required" => "Completa el usuario y la contraseña.",
+        "already-created" => "La configuración inicial ya fue completada. Inicia sesión.",
+        _ => null
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (await Autenticacion.RequiereConfiguracionInicialAsync())
+            Navigation.NavigateTo("/setup", replace: true);
+    }
+}

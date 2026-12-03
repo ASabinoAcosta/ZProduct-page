@@ -1,0 +1,41 @@
+@using Microsoft.AspNetCore.Components.Authorization
+
+<aside class="sidebar">
+    <a class="sidebar-brand" href="/" aria-label="ZProduct, inicio">
+        <img src="/img/logo-negro.png" alt="ZProduct" />
+    </a>
+
+    <div class="sidebar-section-label">MENÚ PRINCIPAL</div>
+    <nav class="nav-principal" aria-label="Navegación principal">
+        <NavLink href="/" Match="NavLinkMatch.All" class="nav-enlace">
+            <span class="nav-icon">⌂</span><span>Inicio</span>
+        </NavLink>
+        <NavLink href="/productos" class="nav-enlace"><span class="nav-icon">▦</span><span>Productos</span></NavLink>
+        <AuthorizeView Roles="Administrador">
+            <Authorized>
+                <NavLink href="/categorias" class="nav-enlace"><span class="nav-icon">▤</span><span>Categorías</span></NavLink>
+            </Authorized>
+        </AuthorizeView>
+        <NavLink href="/ventas" class="nav-enlace"><span class="nav-icon">▣</span><span>Ventas</span></NavLink>
+        <AuthorizeView Roles="Administrador">
+            <Authorized>
+                <NavLink href="/clientes" class="nav-enlace"><span class="nav-icon">♧</span><span>Clientes</span></NavLink>
+                <NavLink href="/proveedores" class="nav-enlace"><span class="nav-icon">▤</span><span>Proveedores</span></NavLink>
+            </Authorized>
+        </AuthorizeView>
+        <NavLink href="/cuentas-por-cobrar" class="nav-enlace"><span class="nav-icon">＄</span><span>Cuentas por cobrar</span></NavLink>
+        <AuthorizeView Roles="Administrador"><Authorized><NavLink href="/reportes" class="nav-enlace"><span class="nav-icon">▤</span><span>Reportes</span></NavLink></Authorized></AuthorizeView>
+        <AuthorizeView Roles="Administrador">
+            <Authorized>
+                <NavLink href="/usuarios" class="nav-enlace"><span class="nav-icon">♙</span><span>Usuarios</span></NavLink>
+                <NavLink href="/inventario" class="nav-enlace"><span class="nav-icon">▧</span><span>Inventario</span></NavLink>
+                <span class="nav-enlace nav-disabled" title="Disponible en una próxima etapa"><span class="nav-icon">⚙</span><span>Configuración</span><small>Próximo</small></span>
+            </Authorized>
+        </AuthorizeView>
+    </nav>
+
+    <div class="sidebar-footer">
+        <span class="sidebar-status-dot"></span>
+        <span>Sistema conectado</span>
+    </div>
+</aside>

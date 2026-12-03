@@ -1,0 +1,10 @@
+@inject NavigationManager Navigation
+
+<div class="auth-loading">Redirigiendo…</div>
+
+@code {
+    protected override void OnInitialized()
+    {
+        Navigation.NavigateTo("/access-denied", forceLoad: true);
+    }
+}

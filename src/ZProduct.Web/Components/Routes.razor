@@ -1,0 +1,28 @@
+@using Microsoft.AspNetCore.Components.Authorization
+@using ZProduct.Web.Components.Shared
+
+<Router AppAssembly="typeof(Program).Assembly">
+    <Found Context="routeData">
+        <AuthorizeRouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)">
+            <NotAuthorized Context="estado">
+                @if (estado.User.Identity?.IsAuthenticated == true)
+                {
+                    <RedirectToAccessDenied />
+                }
+                else
+                {
+                    <RedirectToLogin />
+                }
+            </NotAuthorized>
+            <Authorizing>
+                <div class="auth-loading">Comprobando permisos…</div>
+            </Authorizing>
+        </AuthorizeRouteView>
+        <FocusOnNavigate RouteData="routeData" Selector="h1" />
+    </Found>
+    <NotFound>
+        <LayoutView Layout="typeof(Layout.AuthLayout)">
+            <ZProduct.Web.Components.Pages.NotFound />
+        </LayoutView>
+    </NotFound>
+</Router>

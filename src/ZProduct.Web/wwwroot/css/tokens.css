@@ -1,0 +1,16 @@
+/* Identidad visual definida en ideas base/eldiseñobase.md. */
+:root {
+    --color-negro: #171717;
+    --color-carbon: #292725;
+    --color-marfil: #F5F1E9;
+    --color-taupe: #B6A18D;
+    --color-taupe-oscuro: #8F7D6B;
+    --color-borde: rgba(245, 241, 233, .12);
+    --radio-sm: 8px;
+    --radio-md: 18px;
+    --espacio-1: 4px;
+    --espacio-2: 8px;
+    --espacio-3: 16px;
+    --espacio-4: 24px;
+    --espacio-5: 32px;
+}

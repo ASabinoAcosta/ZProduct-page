@@ -1,0 +1,116 @@
+@page "/proveedores"
+@attribute [Authorize(Roles = "Administrador")]
+@inject IProveedoresService ProveedoresService
+@inject AuthenticationStateProvider AuthenticationStateProvider
+@inject IJSRuntime JS
+
+<PageTitle>Proveedores · ZProduct</PageTitle>
+
+<section class="page-heading">
+    <div><p class="dashboard-eyebrow">GESTIÓN COMERCIAL</p><h1>Proveedores</h1><p>Conserva los datos de contacto de las empresas y personas que suministran mercancía.</p></div>
+    <button class="btn-primary" @onclick="NuevoProveedor">+ Nuevo proveedor</button>
+</section>
+
+@if (!string.IsNullOrWhiteSpace(mensaje)) { <div class="feedback-message @(esError ? "feedback-error" : "feedback-success")" role="status">@mensaje</div> }
+
+<div class="catalog-toolbar">
+    <div class="search-box"><label for="buscar-proveedores">Buscar proveedor</label><input id="buscar-proveedores" @bind="busqueda" @bind:event="oninput" placeholder="Nombre, contacto o teléfono..." /></div>
+    <label class="check-filter"><input type="checkbox" @bind="incluirInactivos" /> Mostrar inactivos</label>
+    <button class="btn-secondary" @onclick="CargarAsync">Buscar</button>
+</div>
+
+@if (cargando) { <div class="empty-panel">Cargando proveedores...</div> }
+else if (proveedores.Count == 0) { <div class="empty-panel"><strong>No hay proveedores registrados.</strong><span>Agrega contactos para tenerlos disponibles en la gestión del negocio.</span></div> }
+else
+{
+    <div class="data-table-wrap"><table class="data-table">
+        <thead><tr><th>Proveedor</th><th>Contacto</th><th>Teléfono</th><th>Correo</th><th>Estado</th><th>Acciones</th></tr></thead>
+        <tbody>
+            @foreach (var p in proveedores)
+            {
+                <tr>
+                    <td><strong>@p.Nombre</strong></td><td>@(p.Contacto ?? "—")</td><td>@(p.Telefono ?? "—")</td><td>@(p.Email ?? "—")</td>
+                    <td><span class="status-pill @(p.Activo ? "status-active" : "status-inactive")">@(p.Activo ? "Activo" : "Inactivo")</span></td>
+                    <td class="table-actions"><button class="table-action" @onclick="() => Editar(p)">Editar</button><button class="table-action @(p.Activo ? "action-danger" : "action-enable")" @onclick="() => CambiarEstadoAsync(p)">@(p.Activo ? "Desactivar" : "Reactivar")</button></td>
+                </tr>
+            }
+        </tbody>
+    </table></div>
+    <p class="table-footnote">Este catálogo no registra compras ni entradas automáticas de inventario. La recepción de mercancía seguirá realizándose desde Inventario.</p>
+}
+
+@if (mostrarFormulario)
+{
+    <section class="editor-panel">
+        <div class="editor-heading"><div><p class="dashboard-eyebrow">@(modelo.Id.HasValue ? "MODIFICAR REGISTRO" : "NUEVO REGISTRO")</p><h2>@(modelo.Id.HasValue ? "Editar proveedor" : "Registrar proveedor")</h2></div><button class="icon-close" aria-label="Cerrar formulario" @onclick="Cancelar">×</button></div>
+        <EditForm Model="modelo" OnValidSubmit="GuardarAsync">
+            <DataAnnotationsValidator /><ValidationSummary />
+            <div class="form-grid">
+                <div class="form-field"><label for="proveedor-nombre">Nombre comercial *</label><InputText id="proveedor-nombre" @bind-Value="modelo.Nombre" maxlength="150" /></div>
+                <div class="form-field"><label for="proveedor-contacto">Persona de contacto</label><InputText id="proveedor-contacto" @bind-Value="modelo.Contacto" maxlength="150" /></div>
+                <div class="form-field"><label for="proveedor-telefono">Teléfono</label><InputText id="proveedor-telefono" @bind-Value="modelo.Telefono" maxlength="30" /></div>
+                <div class="form-field"><label for="proveedor-email">Correo</label><InputText id="proveedor-email" type="email" @bind-Value="modelo.Email" maxlength="150" /></div>
+            </div>
+            <div class="form-actions"><button type="button" class="btn-secondary" @onclick="Cancelar">Cancelar</button><button type="submit" class="btn-primary" disabled="@guardando">@(guardando ? "Guardando..." : "Guardar proveedor")</button></div>
+        </EditForm>
+    </section>
+}
+
+@code {
+    private List<ProveedorListado> proveedores = [];
+    private ProveedorForm modelo = new();
+    private string busqueda = string.Empty;
+    private long usuarioActualId;
+    private bool incluirInactivos, mostrarFormulario, cargando = true, guardando, esError;
+    private string? mensaje;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var auth = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+        long.TryParse(auth.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, out usuarioActualId);
+        await CargarAsync();
+    }
+    private async Task CargarAsync()
+    {
+        cargando = true;
+        try { proveedores = (await ProveedoresService.ListarProveedoresAsync(busqueda, incluirInactivos, usuarioActualId)).ToList(); }
+        catch { MostrarMensaje("No se pudieron consultar los proveedores.", true); }
+        finally { cargando = false; }
+    }
+    private void NuevoProveedor() { modelo = new(); mostrarFormulario = true; LimpiarMensaje(); }
+    private void Editar(ProveedorListado p) { modelo = new() { Id = p.Id, Nombre = p.Nombre, Contacto = p.Contacto ?? "", Telefono = p.Telefono ?? "", Email = p.Email ?? "" }; mostrarFormulario = true; LimpiarMensaje(); }
+    private async Task GuardarAsync()
+    {
+        guardando = true;
+        try
+        {
+            var editando = modelo.Id.HasValue;
+            var result = await ProveedoresService.GuardarProveedorAsync(modelo.Id, modelo.Nombre, modelo.Contacto, modelo.Telefono, modelo.Email, usuarioActualId);
+            if (!result.Exitoso) { MostrarMensaje("Revisa el nombre, correo y longitudes de los campos.", true); return; }
+            mostrarFormulario = false; MostrarMensaje(editando ? "Proveedor actualizado." : "Proveedor registrado."); await CargarAsync();
+        }
+        catch { MostrarMensaje("No se pudo guardar el proveedor.", true); }
+        finally { guardando = false; }
+    }
+    private async Task CambiarEstadoAsync(ProveedorListado p)
+    {
+        var accion = p.Activo ? "desactivar" : "reactivar";
+        if (!await JS.InvokeAsync<bool>("confirm", $"¿Deseas {accion} a '{p.Nombre}'?")) return;
+        var result = await ProveedoresService.CambiarEstadoProveedorAsync(p.Id, !p.Activo, usuarioActualId);
+        if (!result.Exitoso) { MostrarMensaje("No se pudo cambiar el estado del proveedor.", true); return; }
+        MostrarMensaje(p.Activo ? "Proveedor desactivado." : "Proveedor reactivado."); await CargarAsync();
+    }
+    private void Cancelar() => mostrarFormulario = false;
+    private void MostrarMensaje(string value, bool error = false) { mensaje = value; esError = error; }
+    private void LimpiarMensaje() { mensaje = null; esError = false; }
+    private sealed class ProveedorForm
+    {
+        public long? Id { get; set; }
+        [System.ComponentModel.DataAnnotations.Required(ErrorMessage = "El nombre es obligatorio.")]
+        [System.ComponentModel.DataAnnotations.StringLength(150)] public string Nombre { get; set; } = string.Empty;
+        [System.ComponentModel.DataAnnotations.StringLength(150)] public string? Contacto { get; set; }
+        [System.ComponentModel.DataAnnotations.StringLength(30)] public string? Telefono { get; set; }
+        [System.ComponentModel.DataAnnotations.EmailAddress(ErrorMessage = "Introduce un correo válido.")]
+        [System.ComponentModel.DataAnnotations.StringLength(150)] public string? Email { get; set; }
+    }
+}

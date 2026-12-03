@@ -1,0 +1,51 @@
+@using ZProduct.Application.Operaciones
+
+<div class="receipt-print-area">
+    <div class="receipt-brand">ZProduct</div>
+    <p class="receipt-caption">COMPROBANTE DE VENTA</p>
+    <div class="receipt-meta">
+        <div><span>Número</span><strong>@Comprobante.Numero</strong></div>
+        <div><span>Fecha</span><strong>@Comprobante.FechaHora.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</strong></div>
+        <div><span>Cajero</span><strong>@Comprobante.Cajero</strong></div>
+        <div><span>Modalidad</span><strong>@(Comprobante.Modalidad == "CREDITO" ? "Venta a crédito" : "Venta al contado")</strong></div>
+        @if (!string.IsNullOrWhiteSpace(Comprobante.Cliente))
+        {
+            <div><span>Cliente</span><strong>@Comprobante.Cliente</strong></div>
+        }
+    </div>
+    <div class="receipt-divider"></div>
+    <table class="receipt-lines">
+        <thead><tr><th>Artículo</th><th>Cant.</th><th>Importe</th></tr></thead>
+        <tbody>
+            @foreach (var linea in Comprobante.Lineas)
+            {
+                <tr>
+                    <td><strong>@linea.Nombre</strong><small>@linea.Sku · @linea.PrecioUnitario.ToString("N2") c/u</small></td>
+                    <td>@linea.Cantidad.ToString("N3")</td>
+                    <td>@linea.Importe.ToString("N2")</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+    <div class="receipt-divider"></div>
+    <div class="receipt-summary">
+        <div><span>Subtotal</span><strong>@Comprobante.Subtotal.ToString("N2")</strong></div>
+        <div><span>Descuento</span><strong>@Comprobante.Descuento.ToString("N2")</strong></div>
+        <div><span>Impuesto</span><strong>@Comprobante.Impuesto.ToString("N2")</strong></div>
+        <div class="receipt-grand-total"><span>TOTAL</span><strong>@Comprobante.Total.ToString("N2")</strong></div>
+    </div>
+    <div class="receipt-payment">
+        <div><span>@(Comprobante.Modalidad == "CREDITO" ? "Estado de pago" : "Pago")</span><strong>@(Comprobante.Modalidad == "CREDITO" ? "Pendiente de cobro" : Comprobante.MetodoPago)</strong></div>
+        @if (Comprobante.MontoRecibido.HasValue)
+        {
+            <div><span>Recibido</span><strong>@Comprobante.MontoRecibido.Value.ToString("N2")</strong></div>
+            <div><span>Cambio</span><strong>@((Comprobante.Cambio ?? 0m).ToString("N2"))</strong></div>
+        }
+    </div>
+    <p class="receipt-thanks">Gracias por su compra.</p>
+    <p class="receipt-legal-note">Comprobante interno no fiscal.</p>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public ComprobanteVenta Comprobante { get; set; } = default!;
+}

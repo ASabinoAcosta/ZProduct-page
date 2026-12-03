@@ -1,0 +1,47 @@
+@inherits LayoutComponentBase
+@using Microsoft.AspNetCore.Components.Authorization
+
+<div class="app-shell">
+    <NavMenu />
+    <div class="app-main">
+        <header class="topbar">
+            <div class="topbar-context">
+                <span class="topbar-kicker">ZPRODUCT / SISTEMA POS</span>
+                <span class="topbar-title">Panel principal</span>
+            </div>
+            <AuthorizeView>
+                <Authorized Context="sesion">
+                    <div class="topbar-user">
+                        <div class="avatar">@ObtenerInicial(sesion.User.Identity?.Name)</div>
+                        <div class="user-data">
+                            <strong>@sesion.User.Identity?.Name</strong>
+                            <span>@(sesion.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value ?? "Usuario")</span>
+                        </div>
+                        <form action="/auth/logout" method="post">
+                            <AntiforgeryToken />
+                            <button type="submit" class="logout-button" aria-label="Cerrar sesión" title="Cerrar sesión">↪</button>
+                        </form>
+                    </div>
+                </Authorized>
+            </AuthorizeView>
+        </header>
+        <main class="app-contenido">
+            @Body
+        </main>
+    </div>
+</div>
+
+<div id="blazor-error-ui" data-nosnippet>
+    Se produjo un error inesperado.
+    <a href="." class="recargar">Recargar</a>
+    <span class="cerrar-error">✕</span>
+</div>
+
+@code {
+    private static string ObtenerInicial(string? nombre)
+    {
+        return string.IsNullOrWhiteSpace(nombre)
+            ? "Z"
+            : nombre.Trim()[0].ToString().ToUpperInvariant();
+    }
+}

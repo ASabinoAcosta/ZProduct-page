@@ -1,0 +1,13 @@
+@page "/access-denied"
+@attribute [AllowAnonymous]
+@layout AuthLayout
+@using Microsoft.AspNetCore.Authorization
+
+<PageTitle>Acceso denegado · ZProduct</PageTitle>
+
+<section class="pagina-estado pagina-estado-oscura">
+    <p class="auth-eyebrow">ZPRODUCT</p>
+    <h1>Acceso denegado</h1>
+    <p>Tu cuenta no tiene permisos para acceder a esta sección.</p>
+    <a class="boton-secundario" href="/">Volver al panel</a>
+</section>

@@ -1,0 +1,82 @@
+@page "/"
+@attribute [Authorize]
+@using Microsoft.AspNetCore.Authorization
+@using System.Security.Claims
+@inject IDashboardService DashboardService
+@inject AuthenticationStateProvider AuthenticationStateProvider
+
+<PageTitle>Panel principal · ZProduct</PageTitle>
+
+@if (cargando)
+{
+    <div class="dashboard-loading">Cargando información del negocio…</div>
+}
+else if (!string.IsNullOrWhiteSpace(error))
+{
+    <div class="dashboard-error" role="alert">
+        <strong>No se pudo cargar el panel.</strong>
+        <span>@error</span>
+    </div>
+}
+else if (resumen is not null)
+{
+    <section class="dashboard-heading">
+        <div>
+            <p class="dashboard-eyebrow">RESUMEN GENERAL</p>
+            <h1>Bienvenida, @nombreUsuario</h1>
+            <p>Este es el estado actual de tu catálogo y tus usuarios.</p>
+        </div>
+        <span class="dashboard-date">@DateTime.Now.ToString("dddd, dd 'de' MMMM 'de' yyyy", new System.Globalization.CultureInfo("es-DO"))</span>
+    </section>
+
+    <section class="metric-grid" aria-label="Indicadores del sistema">
+        <article class="metric-card">
+            <div class="metric-card-top"><span>CATÁLOGO</span><span class="metric-icon">▦</span></div>
+            <strong>@resumen.ProductosActivos</strong>
+            <p>Productos activos</p>
+        </article>
+        <article class="metric-card">
+            <div class="metric-card-top"><span>ORGANIZACIÓN</span><span class="metric-icon">▤</span></div>
+            <strong>@resumen.Categorias</strong>
+            <p>Categorías registradas</p>
+        </article>
+        <article class="metric-card">
+            <div class="metric-card-top"><span>SEGURIDAD</span><span class="metric-icon">♙</span></div>
+            <strong>@resumen.UsuariosActivos</strong>
+            <p>Usuarios activos</p>
+        </article>
+    </section>
+
+    <section class="dashboard-note">
+        <div class="dashboard-note-mark">Z</div>
+        <div>
+            <h2>Tu punto de partida</h2>
+            <p>El catálogo, las ventas, el inventario, el crédito, la cobranza y los reportes operativos ya están disponibles.</p>
+        </div>
+    </section>
+}
+
+@code {
+    private ResumenDashboard? resumen;
+    private bool cargando = true;
+    private string? error;
+    private string nombreUsuario = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var estado = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+            nombreUsuario = estado.User.Identity?.Name ?? "usuario";
+            resumen = await DashboardService.ObtenerResumenAsync();
+        }
+        catch
+        {
+            error = "Comprueba la conexión con la base de datos e inténtalo de nuevo.";
+        }
+        finally
+        {
+            cargando = false;
+        }
+    }
+}

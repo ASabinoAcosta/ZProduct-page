@@ -1,0 +1,434 @@
+@page "/reportes"
+@attribute [Authorize(Roles = "Administrador")]
+@inject IReportesService Reportes
+@inject AuthenticationStateProvider AuthenticationStateProvider
+@inject IJSRuntime JS
+
+<PageTitle>Reportes · ZProduct</PageTitle>
+
+<section class="page-heading report-heading">
+    <div>
+        <p class="dashboard-eyebrow">ANÁLISIS DEL NEGOCIO</p>
+        <h1>Reportes</h1>
+        <p>Consulta ventas, existencias, deudas y catálogo desde los registros de ZProduct.</p>
+    </div>
+    <div class="report-heading-actions">
+        <span class="report-update-label">Información almacenada en PostgreSQL</span>
+        <button class="btn-secondary" @onclick="ImprimirAsync" disabled="@cargando">Imprimir / Guardar PDF</button>
+    </div>
+</section>
+
+@if (!string.IsNullOrWhiteSpace(mensaje))
+{
+    <div class="feedback-message feedback-error" role="alert">@mensaje</div>
+}
+
+<nav class="report-tabs" aria-label="Tipos de reporte">
+    <button class="report-tab @(reporteActivo == "VENTAS" ? "active" : string.Empty)" @onclick="MostrarVentasAsync">Ventas</button>
+    <button class="report-tab @(reporteActivo == "INVENTARIO" ? "active" : string.Empty)" @onclick="MostrarInventarioAsync">Inventario</button>
+    <button class="report-tab @(reporteActivo == "CUENTAS" ? "active" : string.Empty)" @onclick="MostrarCuentasAsync">Cuentas por cobrar</button>
+    <button class="report-tab @(reporteActivo == "PRODUCTOS" ? "active" : string.Empty)" @onclick="MostrarProductosAsync">Productos</button>
+</nav>
+
+<section class="report-filters no-print">
+    @if (reporteActivo is "VENTAS" or "INVENTARIO")
+    {
+        <div class="report-filter-field">
+            <label for="fecha-desde">Desde</label>
+            <InputDate id="fecha-desde" TValue="DateOnly" @bind-Value="fechaDesde" class="report-input" />
+        </div>
+        <div class="report-filter-field">
+            <label for="fecha-hasta">Hasta</label>
+            <InputDate id="fecha-hasta" TValue="DateOnly" @bind-Value="fechaHasta" class="report-input" />
+        </div>
+    }
+
+    @if (reporteActivo == "VENTAS")
+    {
+        <div class="report-filter-field">
+            <label for="filtro-cajero">Vendedor / cajero</label>
+            <InputSelect id="filtro-cajero" TValue="long?" @bind-Value="cajeroSeleccionado" class="report-input">
+                <option value="">Todos</option>
+                @foreach (var cajero in cajeros)
+                {
+                    <option value="@cajero.Id">@cajero.Etiqueta</option>
+                }
+            </InputSelect>
+        </div>
+        <div class="report-filter-field">
+            <label for="filtro-producto-venta">Producto</label>
+            <InputSelect id="filtro-producto-venta" TValue="long?" @bind-Value="productoSeleccionado" class="report-input">
+                <option value="">Todos</option>
+                @foreach (var producto in productosOpciones)
+                {
+                    <option value="@producto.Id">@producto.Etiqueta</option>
+                }
+            </InputSelect>
+        </div>
+        <div class="report-filter-field">
+            <label for="filtro-modalidad">Modalidad</label>
+            <InputSelect id="filtro-modalidad" TValue="string" @bind-Value="modalidadSeleccionada" class="report-input">
+                <option value="TODAS">Todas</option>
+                <option value="CONTADO">Contado</option>
+                <option value="CREDITO">Crédito</option>
+            </InputSelect>
+        </div>
+    }
+    else if (reporteActivo == "INVENTARIO")
+    {
+        <div class="report-filter-field">
+            <label for="filtro-producto-inventario">Producto</label>
+            <InputSelect id="filtro-producto-inventario" TValue="long?" @bind-Value="productoSeleccionado" class="report-input">
+                <option value="">Todos</option>
+                @foreach (var producto in productosOpciones)
+                {
+                    <option value="@producto.Id">@producto.Etiqueta</option>
+                }
+            </InputSelect>
+        </div>
+    }
+    else if (reporteActivo == "CUENTAS")
+    {
+        <div class="report-filter-field report-filter-grow">
+            <label for="busqueda-cuenta">Cliente o número de venta</label>
+            <input id="busqueda-cuenta" class="report-input" @bind="busquedaCuenta" placeholder="Nombre del cliente o número…" />
+        </div>
+        <div class="report-filter-field">
+            <label for="estado-cuenta">Estado</label>
+            <InputSelect id="estado-cuenta" TValue="string" @bind-Value="estadoCuenta" class="report-input">
+                <option value="PENDIENTE">Pendientes</option>
+                <option value="PAGADA">Pagadas</option>
+                <option value="ANULADA">Anuladas</option>
+                <option value="TODAS">Todas</option>
+            </InputSelect>
+        </div>
+    }
+    else if (reporteActivo == "PRODUCTOS")
+    {
+        <div class="report-filter-field report-filter-grow">
+            <label for="busqueda-producto-reporte">Buscar producto</label>
+            <input id="busqueda-producto-reporte" class="report-input" @bind="busquedaProducto" placeholder="SKU, nombre o categoría…" />
+        </div>
+        <div class="report-filter-field">
+            <label for="categoria-reporte">Categoría</label>
+            <InputSelect id="categoria-reporte" TValue="long?" @bind-Value="categoriaSeleccionada" class="report-input">
+                <option value="">Todas</option>
+                @foreach (var categoria in categorias)
+                {
+                    <option value="@categoria.Id">@categoria.Etiqueta</option>
+                }
+            </InputSelect>
+        </div>
+        <div class="report-filter-field">
+            <label for="estado-producto-reporte">Estado</label>
+            <InputSelect id="estado-producto-reporte" TValue="string" @bind-Value="estadoProducto" class="report-input">
+                <option value="ACTIVOS">Activos</option>
+                <option value="INACTIVOS">Inactivos</option>
+                <option value="TODOS">Todos</option>
+            </InputSelect>
+        </div>
+    }
+
+    <button class="btn-primary report-apply-button" @onclick="AplicarFiltrosAsync" disabled="@cargando">
+        @(cargando ? "Consultando…" : "Aplicar filtros")
+    </button>
+</section>
+
+@if (cargando)
+{
+    <div class="empty-panel report-empty">Consultando los datos del negocio…</div>
+}
+else if (reporteActivo == "VENTAS" && resumenVentas is not null)
+{
+    <section class="report-print-area">
+        <div class="report-result-heading">
+            <div><p class="dashboard-eyebrow">REPORTE DE VENTAS</p><h2>Actividad comercial</h2></div>
+            <span class="report-period">@fechaDesde.ToString("dd/MM/yyyy") – @fechaHasta.ToString("dd/MM/yyyy")</span>
+        </div>
+        <div class="metric-grid report-metrics">
+            <article class="metric-card"><div class="metric-card-top"><span>OPERACIONES</span><span class="metric-icon">▣</span></div><strong>@resumenVentas.CantidadVentas.ToString("N0", Cultura)</strong><p>Ventas completadas</p></article>
+            <article class="metric-card"><div class="metric-card-top"><span>VENTAS</span><span class="metric-icon">＄</span></div><strong>@Moneda(resumenVentas.ImporteTotal)</strong><p>Importe total vendido</p></article>
+            <article class="metric-card"><div class="metric-card-top"><span>PROMEDIO</span><span class="metric-icon">↗</span></div><strong>@Moneda(resumenVentas.TicketPromedio)</strong><p>Ticket promedio</p></article>
+            <article class="metric-card"><div class="metric-card-top"><span>PARTIDAS</span><span class="metric-icon">▦</span></div><strong>@resumenVentas.LineasVendidas.ToString("N0", Cultura)</strong><p>Líneas de productos en ventas</p></article>
+        </div>
+
+        <div class="report-two-columns">
+            <section class="report-card">
+                <div class="panel-heading"><div><p class="dashboard-eyebrow">RENDIMIENTO</p><h2>Ventas por usuario vendedor</h2></div></div>
+                @if (resumenVentas.PorCajero.Count == 0) { <div class="empty-panel">No hay ventas en este período.</div> }
+                else
+                {
+                    <div class="data-table-wrap"><table class="data-table"><thead><tr><th>Usuario</th><th>Ventas</th><th>Importe</th></tr></thead><tbody>
+                        @foreach (var fila in resumenVentas.PorCajero) { <tr><td><strong>@fila.Cajero</strong></td><td>@fila.CantidadVentas</td><td class="price-cell">@Moneda(fila.Importe)</td></tr> }
+                    </tbody></table></div>
+                }
+            </section>
+            <section class="report-card">
+                <div class="panel-heading"><div><p class="dashboard-eyebrow">COMPOSICIÓN</p><h2>Por modalidad</h2></div></div>
+                @if (resumenVentas.PorModalidad.Count == 0) { <div class="empty-panel">No hay ventas en este período.</div> }
+                else
+                {
+                    <div class="data-table-wrap"><table class="data-table"><thead><tr><th>Modalidad</th><th>Ventas</th><th>Importe</th></tr></thead><tbody>
+                        @foreach (var fila in resumenVentas.PorModalidad) { <tr><td><strong>@(fila.Modalidad == "CREDITO" ? "Crédito" : "Contado")</strong></td><td>@fila.CantidadVentas</td><td class="price-cell">@Moneda(fila.Importe)</td></tr> }
+                    </tbody></table></div>
+                }
+            </section>
+        </div>
+
+        <section class="report-card report-table-card">
+            <div class="panel-heading"><div><p class="dashboard-eyebrow">DETALLE</p><h2>Ventas por producto</h2></div><span class="report-count">Top 100</span></div>
+            @if (resumenVentas.PorProducto.Count == 0) { <div class="empty-panel">No hay productos vendidos con estos filtros.</div> }
+            else
+            {
+                <div class="data-table-wrap"><table class="data-table"><thead><tr><th>SKU</th><th>Producto</th><th>Cantidad</th><th>Importe</th></tr></thead><tbody>
+                    @foreach (var fila in resumenVentas.PorProducto) { <tr><td class="sku-label">@fila.Sku</td><td><strong>@fila.Producto</strong></td><td>@fila.Cantidad.ToString("N3", Cultura)</td><td class="price-cell">@Moneda(fila.Importe)</td></tr> }
+                </tbody></table></div>
+            }
+        </section>
+        <p class="table-footnote">Solo se incluyen ventas con estado COMPLETADA. Las anuladas se excluyen de los importes.</p>
+        @if (productoSeleccionado.HasValue)
+        {
+            <p class="report-explainer">Al filtrar por producto, el importe y el ticket promedio corresponden al total de los tickets que incluyeron ese producto. La tabla y las cantidades muestran únicamente las líneas del producto seleccionado.</p>
+        }
+    </section>
+}
+else if (reporteActivo == "INVENTARIO" && resumenInventario is not null)
+{
+    <section class="report-print-area">
+        <div class="report-result-heading"><div><p class="dashboard-eyebrow">REPORTE DE INVENTARIO</p><h2>Existencias y movimientos</h2></div><span class="report-period">Movimientos: @fechaDesde.ToString("dd/MM/yyyy") – @fechaHasta.ToString("dd/MM/yyyy")</span></div>
+        <div class="metric-grid report-metrics">
+            <article class="metric-card"><div class="metric-card-top"><span>CATÁLOGO ACTIVO</span><span class="metric-icon">▦</span></div><strong>@resumenInventario.ProductosActivos</strong><p>Productos activos</p></article>
+            <article class="metric-card"><div class="metric-card-top"><span>ALERTA</span><span class="metric-icon">!</span></div><strong>@resumenInventario.ProductosBajoMinimo</strong><p>En mínimo o por debajo</p></article>
+            <article class="metric-card"><div class="metric-card-top"><span>LISTADO</span><span class="metric-icon">▤</span></div><strong>@resumenInventario.Productos.Count.ToString("N0", Cultura)</strong><p>Productos en la tabla</p></article>
+            <article class="metric-card"><div class="metric-card-top"><span>KARDEX</span><span class="metric-icon">↔</span></div><strong>@resumenInventario.Movimientos.Count</strong><p>Movimientos consultados</p></article>
+        </div>
+
+        <section class="report-card report-table-card">
+            <div class="panel-heading"><div><p class="dashboard-eyebrow">ESTADO ACTUAL</p><h2>Existencias por producto</h2></div><span class="report-count">Hasta 1,000 registros</span></div>
+            @if (resumenInventario.Productos.Count == 0) { <div class="empty-panel">No hay productos activos para mostrar.</div> }
+            else
+            {
+                <div class="data-table-wrap"><table class="data-table"><thead><tr><th>SKU</th><th>Producto</th><th>Categoría</th><th>Existencia</th><th>Mínimo</th><th>Estado</th></tr></thead><tbody>
+                    @foreach (var fila in resumenInventario.Productos) { <tr><td class="sku-label">@fila.Sku</td><td><strong>@fila.Producto</strong></td><td>@fila.Categoria</td><td>@fila.Existencia.ToString("N3", Cultura)</td><td>@fila.StockMinimo.ToString("N3", Cultura)</td><td><span class="status-pill @(fila.BajoMinimo ? "status-inactive" : "status-active")">@(fila.BajoMinimo ? "Bajo mínimo" : "Normal")</span></td></tr> }
+                </tbody></table></div>
+            }
+            <p class="table-footnote">Los indicadores de productos activos y bajo mínimo consideran todo el catálogo filtrado; la tabla muestra hasta 1,000 productos.</p>
+        </section>
+
+        <section class="report-card report-table-card">
+            <div class="panel-heading"><div><p class="dashboard-eyebrow">KARDEX</p><h2>Movimientos del período</h2></div><span class="report-count">Hasta 500 registros</span></div>
+            @if (resumenInventario.Movimientos.Count == 0) { <div class="empty-panel">No hay movimientos registrados en este período.</div> }
+            else
+            {
+                <div class="data-table-wrap"><table class="data-table"><thead><tr><th>Fecha</th><th>SKU</th><th>Producto</th><th>Tipo</th><th>Cantidad</th><th>Motivo</th><th>Usuario</th></tr></thead><tbody>
+                    @foreach (var fila in resumenInventario.Movimientos) { <tr><td>@FechaHora(fila.Fecha)</td><td class="sku-label">@fila.Sku</td><td><strong>@fila.Producto</strong></td><td>@EtiquetaMovimiento(fila)</td><td>@fila.Cantidad.ToString("N3", Cultura)</td><td>@fila.Motivo</td><td>@fila.Usuario</td></tr> }
+                </tbody></table></div>
+            }
+            <p class="table-footnote">Se muestran hasta 500 movimientos recientes del período seleccionado.</p>
+        </section>
+    </section>
+}
+else if (reporteActivo == "CUENTAS" && resumenCuentas is not null)
+{
+    <section class="report-print-area">
+        <div class="report-result-heading"><div><p class="dashboard-eyebrow">REPORTE DE COBRANZA</p><h2>Cuentas por cobrar</h2></div><span class="report-period">Corte: @FechaCorte()</span></div>
+        <div class="metric-grid report-metrics">
+            <article class="metric-card"><div class="metric-card-top"><span>PENDIENTES</span><span class="metric-icon">▤</span></div><strong>@resumenCuentas.CuentasPendientes</strong><p>Cuentas abiertas</p></article>
+            <article class="metric-card"><div class="metric-card-top"><span>DEUDA ACTUAL</span><span class="metric-icon">＄</span></div><strong>@Moneda(resumenCuentas.SaldoPendienteTotal)</strong><p>Saldo pendiente</p></article>
+            <article class="metric-card"><div class="metric-card-top"><span>COBRADO</span><span class="metric-icon">✓</span></div><strong>@Moneda(resumenCuentas.AbonosRegistrados)</strong><p>Abonos activos de las cuentas filtradas</p></article>
+        </div>
+
+        <section class="report-card report-table-card">
+            <div class="panel-heading"><div><p class="dashboard-eyebrow">SALDOS CONSOLIDADOS</p><h2>Deuda por cliente</h2></div></div>
+            @if (resumenCuentas.PorCliente.Count == 0) { <div class="empty-panel">No hay clientes con cuentas pendientes.</div> }
+            else
+            {
+                <div class="data-table-wrap"><table class="data-table"><thead><tr><th>Cliente</th><th>Cuentas pendientes</th><th>Abonos registrados</th><th>Saldo pendiente</th></tr></thead><tbody>
+                    @foreach (var fila in resumenCuentas.PorCliente) { <tr><td><strong>@fila.Cliente</strong></td><td>@fila.CuentasPendientes</td><td>@Moneda(fila.AbonosRegistrados)</td><td class="price-cell">@Moneda(fila.SaldoPendiente)</td></tr> }
+                </tbody></table></div>
+            }
+        </section>
+
+        <section class="report-card report-table-card">
+            <div class="panel-heading"><div><p class="dashboard-eyebrow">DETALLE DE CUENTAS</p><h2>Antigüedad y vencimientos</h2></div><span class="report-count">Hasta 1,000 registros</span></div>
+            @if (resumenCuentas.Cuentas.Count == 0) { <div class="empty-panel">No hay cuentas para los filtros seleccionados.</div> }
+            else
+            {
+                <div class="data-table-wrap"><table class="data-table"><thead><tr><th>Venta</th><th>Cliente</th><th>Creación</th><th>Vencimiento</th><th>Original</th><th>Abonado</th><th>Saldo</th><th>Antigüedad</th><th>Mora</th><th>Estado</th></tr></thead><tbody>
+                    @foreach (var fila in resumenCuentas.Cuentas) { <tr><td class="sku-label">@fila.NumeroVenta</td><td><strong>@fila.Cliente</strong></td><td>@FechaHora(fila.FechaCreacion)</td><td>@(fila.FechaVencimiento?.ToString("dd/MM/yyyy") ?? "—")</td><td>@Moneda(fila.MontoOriginal)</td><td>@Moneda(fila.Abonado)</td><td class="price-cell">@Moneda(fila.SaldoPendiente)</td><td>@fila.DiasAntiguedad d</td><td>@(fila.DiasVencida > 0 ? $"{fila.DiasVencida} d" : "—")</td><td><span class="status-pill @(fila.Estado == "PENDIENTE" ? "status-inactive" : "status-active")">@fila.Estado</span></td></tr> }
+                </tbody></table></div>
+            }
+        </section>
+        <p class="table-footnote">Los indicadores y el consolidado por cliente consideran todas las cuentas que cumplen los filtros; el detalle presenta hasta 1,000 cuentas. La antigüedad se cuenta desde la creación. La mora solo se calcula si existe fecha de vencimiento y la cuenta sigue pendiente.</p>
+    </section>
+}
+else if (reporteActivo == "PRODUCTOS" && resumenProductos is not null)
+{
+    <section class="report-print-area">
+        <div class="report-result-heading"><div><p class="dashboard-eyebrow">REPORTE DE CATÁLOGO</p><h2>Productos y precios</h2></div><span class="report-period">Consulta actual</span></div>
+        <div class="metric-grid report-metrics">
+            <article class="metric-card"><div class="metric-card-top"><span>RESULTADOS</span><span class="metric-icon">▦</span></div><strong>@resumenProductos.TotalProductos</strong><p>Productos que cumplen los filtros</p></article>
+            <article class="metric-card"><div class="metric-card-top"><span>ACTIVOS</span><span class="metric-icon">✓</span></div><strong>@resumenProductos.ProductosActivos</strong><p>Disponibles en catálogo</p></article>
+            <article class="metric-card"><div class="metric-card-top"><span>INACTIVOS</span><span class="metric-icon">—</span></div><strong>@resumenProductos.ProductosInactivos</strong><p>Fuera de uso</p></article>
+            <article class="metric-card"><div class="metric-card-top"><span>ALERTA</span><span class="metric-icon">!</span></div><strong>@resumenProductos.ProductosBajoMinimo</strong><p>Activos en mínimo o por debajo</p></article>
+        </div>
+        <section class="report-card report-table-card">
+            <div class="panel-heading"><div><p class="dashboard-eyebrow">CATÁLOGO</p><h2>Listado de productos</h2></div><span class="report-count">Hasta 1,000 registros</span></div>
+            @if (resumenProductos.Productos.Count == 0) { <div class="empty-panel">No hay productos con estos filtros.</div> }
+            else
+            {
+                <div class="data-table-wrap"><table class="data-table"><thead><tr><th>SKU</th><th>Producto</th><th>Categoría</th><th>Costo</th><th>Precio</th><th>Existencia</th><th>Stock mínimo</th><th>Estado</th></tr></thead><tbody>
+                    @foreach (var fila in resumenProductos.Productos) { <tr><td class="sku-label">@fila.Sku</td><td><strong>@fila.Nombre</strong></td><td>@fila.Categoria</td><td>@Moneda(fila.Costo)</td><td class="price-cell">@Moneda(fila.Precio)</td><td>@fila.Existencia.ToString("N3", Cultura)</td><td>@fila.StockMinimo.ToString("N3", Cultura)</td><td><span class="status-pill @(fila.Activo ? "status-active" : "status-inactive")">@(fila.Activo ? "Activo" : "Inactivo")</span></td></tr> }
+                </tbody></table></div>
+            }
+            <p class="table-footnote">Se muestran hasta 1,000 productos para los filtros seleccionados.</p>
+        </section>
+    </section>
+}
+
+@code {
+    private static readonly System.Globalization.CultureInfo Cultura = System.Globalization.CultureInfo.GetCultureInfo("es-DO");
+    private static readonly TimeZoneInfo ZonaNegocio = ObtenerZonaHorariaNegocio();
+    private long usuarioActualId;
+    private string reporteActivo = "VENTAS";
+    private DateOnly fechaDesde;
+    private DateOnly fechaHasta;
+    private long? cajeroSeleccionado;
+    private long? productoSeleccionado;
+    private long? categoriaSeleccionada;
+    private string modalidadSeleccionada = "TODAS";
+    private string estadoCuenta = "PENDIENTE";
+    private string estadoProducto = "ACTIVOS";
+    private string busquedaCuenta = string.Empty;
+    private string busquedaProducto = string.Empty;
+    private bool cargando = true;
+    private string? mensaje;
+
+    private List<OpcionReporte> cajeros = [];
+    private List<OpcionReporte> productosOpciones = [];
+    private List<OpcionReporte> categorias = [];
+    private ReporteVentasResultado? resumenVentas;
+    private ReporteInventarioResultado? resumenInventario;
+    private ReporteCuentasResultado? resumenCuentas;
+    private ReporteProductosResultado? resumenProductos;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var estado = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+        if (!long.TryParse(estado.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, out usuarioActualId))
+        {
+            mensaje = "No se pudo identificar la sesión actual.";
+            cargando = false;
+            return;
+        }
+
+        var hoy = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, ZonaNegocio));
+        fechaDesde = new DateOnly(hoy.Year, hoy.Month, 1);
+        fechaHasta = hoy;
+
+        try
+        {
+            cajeros = (await Reportes.ListarCajerosAsync(usuarioActualId)).ToList();
+            productosOpciones = (await Reportes.ListarProductosAsync(usuarioActualId)).ToList();
+            categorias = (await Reportes.ListarCategoriasAsync(usuarioActualId)).ToList();
+            await CargarReporteActivoAsync();
+        }
+        catch (UnauthorizedAccessException)
+        {
+            mensaje = "Los reportes están reservados al Administrador.";
+        }
+        catch
+        {
+            mensaje = "No se pudieron cargar los reportes. Comprueba la conexión e inténtalo de nuevo.";
+        }
+        finally { cargando = false; }
+    }
+
+    private Task MostrarVentasAsync() => CambiarReporteAsync("VENTAS");
+    private Task MostrarInventarioAsync() => CambiarReporteAsync("INVENTARIO");
+    private Task MostrarCuentasAsync() => CambiarReporteAsync("CUENTAS");
+    private Task MostrarProductosAsync() => CambiarReporteAsync("PRODUCTOS");
+
+    private async Task CambiarReporteAsync(string destino)
+    {
+        reporteActivo = destino;
+        await CargarReporteActivoAsync();
+    }
+
+    private async Task AplicarFiltrosAsync() => await CargarReporteActivoAsync();
+
+    private async Task CargarReporteActivoAsync()
+    {
+        if (fechaHasta < fechaDesde && (reporteActivo == "VENTAS" || reporteActivo == "INVENTARIO"))
+        {
+            mensaje = "La fecha final no puede ser anterior a la fecha inicial.";
+            return;
+        }
+
+        cargando = true;
+        mensaje = null;
+        try
+        {
+            switch (reporteActivo)
+            {
+                case "VENTAS":
+                    resumenVentas = await Reportes.ObtenerVentasAsync(usuarioActualId,
+                        new FiltroReporteVentas(fechaDesde, fechaHasta, cajeroSeleccionado, productoSeleccionado, modalidadSeleccionada));
+                    break;
+                case "INVENTARIO":
+                    resumenInventario = await Reportes.ObtenerInventarioAsync(usuarioActualId,
+                        new FiltroReporteInventario(fechaDesde, fechaHasta, productoSeleccionado));
+                    break;
+                case "CUENTAS":
+                    resumenCuentas = await Reportes.ObtenerCuentasPorCobrarAsync(usuarioActualId,
+                        new FiltroReporteCuentas(estadoCuenta, busquedaCuenta));
+                    break;
+                case "PRODUCTOS":
+                    resumenProductos = await Reportes.ObtenerProductosAsync(usuarioActualId,
+                        new FiltroReporteProductos(busquedaProducto, categoriaSeleccionada, estadoProducto));
+                    break;
+            }
+        }
+        catch (UnauthorizedAccessException)
+        {
+            mensaje = "No tienes permisos para consultar estos reportes.";
+        }
+        catch
+        {
+            mensaje = "No se pudo generar el reporte. Comprueba los filtros y la conexión con PostgreSQL.";
+        }
+        finally { cargando = false; }
+    }
+
+    private async Task ImprimirAsync()
+    {
+        try { await JS.InvokeVoidAsync("window.print"); }
+        catch { mensaje = "No se pudo abrir la impresión del navegador."; }
+    }
+
+    private static string Moneda(decimal valor) => "RD$ " + valor.ToString("N2", Cultura);
+    private static string FechaHora(DateTime valor)
+    {
+        var utc = DateTime.SpecifyKind(valor, DateTimeKind.Utc);
+        return TimeZoneInfo.ConvertTimeFromUtc(utc, ZonaNegocio).ToString("dd/MM/yyyy HH:mm", Cultura);
+    }
+    private static string FechaCorte() => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, ZonaNegocio).ToString("dd/MM/yyyy", Cultura);
+    private static TimeZoneInfo ObtenerZonaHorariaNegocio()
+    {
+        try { return TimeZoneInfo.FindSystemTimeZoneById("America/Santo_Domingo"); }
+        catch (TimeZoneNotFoundException)
+        {
+            try { return TimeZoneInfo.FindSystemTimeZoneById("SA Western Standard Time"); }
+            catch (TimeZoneNotFoundException) { return TimeZoneInfo.Utc; }
+        }
+        catch (InvalidTimeZoneException) { return TimeZoneInfo.Utc; }
+    }
+    private static string EtiquetaMovimiento(ReporteMovimientoInventario movimiento)
+    {
+        if (movimiento.ReferenciaTipo == "VENTA") return "Venta · Salida";
+        if (movimiento.ReferenciaTipo == "ANULACION") return "Anulación · Entrada";
+        if (movimiento.ReferenciaTipo == "AJUSTE")
+            return movimiento.Tipo == "ENTRADA" ? "Ajuste · Aumento" : "Ajuste · Disminución";
+        return movimiento.Tipo;
+    }
+}

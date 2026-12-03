@@ -1,0 +1,158 @@
+@page "/clientes"
+@attribute [Authorize(Roles = "Administrador")]
+@inject IClientesService ClientesService
+@inject AuthenticationStateProvider AuthenticationStateProvider
+@inject IJSRuntime JS
+
+<PageTitle>Clientes · ZProduct</PageTitle>
+
+<section class="page-heading">
+    <div>
+        <p class="dashboard-eyebrow">GESTIÓN COMERCIAL</p>
+        <h1>Clientes</h1>
+        <p>Administra los datos de contacto y consulta los saldos pendientes de cada cliente.</p>
+    </div>
+    <button class="btn-primary" @onclick="NuevoCliente">+ Nuevo cliente</button>
+</section>
+
+@if (!string.IsNullOrWhiteSpace(mensaje))
+{
+    <div class="feedback-message @(esError ? "feedback-error" : "feedback-success")" role="status">@mensaje</div>
+}
+
+<div class="catalog-toolbar">
+    <div class="search-box"><label for="buscar-clientes">Buscar cliente</label><input id="buscar-clientes" @bind="busqueda" @bind:event="oninput" placeholder="Nombre, teléfono o correo..." /></div>
+    <label class="check-filter"><input type="checkbox" @bind="incluirInactivos" /> Mostrar inactivos</label>
+    <button class="btn-secondary" @onclick="CargarAsync">Buscar</button>
+</div>
+
+@if (cargando)
+{
+    <div class="empty-panel">Cargando clientes...</div>
+}
+else if (clientes.Count == 0)
+{
+    <div class="empty-panel"><strong>No hay clientes registrados.</strong><span>Registra clientes para asociarlos a ventas a crédito.</span></div>
+}
+else
+{
+    <div class="data-table-wrap">
+        <table class="data-table">
+            <thead><tr><th>Cliente</th><th>Contacto</th><th>Límite de crédito</th><th>Saldo pendiente</th><th>Estado</th><th>Acciones</th></tr></thead>
+            <tbody>
+                @foreach (var cliente in clientes)
+                {
+                    <tr>
+                        <td><strong>@cliente.Nombre</strong><small class="cell-subtitle">@(string.IsNullOrWhiteSpace(cliente.Direccion) ? "Sin dirección" : cliente.Direccion)</small></td>
+                        <td>@(cliente.Telefono ?? "—")<small class="cell-subtitle">@(cliente.Email ?? "Sin correo")</small></td>
+                        <td>@(cliente.LimiteCredito.HasValue ? cliente.LimiteCredito.Value.ToString("N2") : "Sin límite configurado")</td>
+                        <td class="price-cell">@cliente.SaldoPendiente.ToString("N2")</td>
+                        <td><span class="status-pill @(cliente.Activo ? "status-active" : "status-inactive")">@(cliente.Activo ? "Activo" : "Inactivo")</span></td>
+                        <td class="table-actions">
+                            <button class="table-action" @onclick="() => Editar(cliente)">Editar</button>
+                            <button class="table-action @(cliente.Activo ? "action-danger" : "action-enable")" @onclick="() => CambiarEstadoAsync(cliente)">@(cliente.Activo ? "Desactivar" : "Reactivar")</button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@if (mostrarFormulario)
+{
+    <section class="editor-panel">
+        <div class="editor-heading">
+            <div><p class="dashboard-eyebrow">@(modelo.Id.HasValue ? "MODIFICAR REGISTRO" : "NUEVO REGISTRO")</p><h2>@(modelo.Id.HasValue ? "Editar cliente" : "Registrar cliente")</h2></div>
+            <button class="icon-close" aria-label="Cerrar formulario" @onclick="Cancelar">×</button>
+        </div>
+        <EditForm Model="modelo" OnValidSubmit="GuardarAsync">
+            <DataAnnotationsValidator />
+            <ValidationSummary />
+            <div class="form-grid">
+                <div class="form-field"><label for="cliente-nombre">Nombre *</label><InputText id="cliente-nombre" @bind-Value="modelo.Nombre" maxlength="150" /></div>
+                <div class="form-field"><label for="cliente-telefono">Teléfono</label><InputText id="cliente-telefono" @bind-Value="modelo.Telefono" maxlength="30" /></div>
+                <div class="form-field"><label for="cliente-email">Correo</label><InputText id="cliente-email" type="email" @bind-Value="modelo.Email" maxlength="150" /></div>
+                <div class="form-field"><label for="cliente-limite">Límite de crédito</label><InputNumber id="cliente-limite" TValue="decimal?" @bind-Value="modelo.LimiteCredito" min="0" step="0.01" /><small class="field-hint">Vacío significa que no se configuró un límite.</small></div>
+                <div class="form-field form-field-wide"><label for="cliente-direccion">Dirección</label><InputText id="cliente-direccion" @bind-Value="modelo.Direccion" maxlength="255" /></div>
+            </div>
+            <div class="form-hint">Los clientes con deuda pendiente pueden desactivarse, pero no se eliminarán sus cuentas ni su historial de pagos.</div>
+            <div class="form-actions"><button type="button" class="btn-secondary" @onclick="Cancelar">Cancelar</button><button type="submit" class="btn-primary" disabled="@guardando">@(guardando ? "Guardando..." : "Guardar cliente")</button></div>
+        </EditForm>
+    </section>
+}
+
+@code {
+    private List<ClienteListado> clientes = [];
+    private ClienteForm modelo = new();
+    private string busqueda = string.Empty;
+    private long usuarioActualId;
+    private bool incluirInactivos;
+    private bool mostrarFormulario;
+    private bool cargando = true;
+    private bool guardando;
+    private bool esError;
+    private string? mensaje;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var auth = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+        long.TryParse(auth.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, out usuarioActualId);
+        await CargarAsync();
+    }
+
+    private async Task CargarAsync()
+    {
+        cargando = true;
+        try { clientes = (await ClientesService.ListarClientesAsync(busqueda, incluirInactivos, usuarioActualId)).ToList(); }
+        catch { MostrarMensaje("No se pudieron consultar los clientes.", true); }
+        finally { cargando = false; }
+    }
+
+    private void NuevoCliente() { modelo = new(); mostrarFormulario = true; LimpiarMensaje(); }
+    private void Editar(ClienteListado c)
+    {
+        modelo = new() { Id = c.Id, Nombre = c.Nombre, Telefono = c.Telefono ?? "", Email = c.Email ?? "", Direccion = c.Direccion ?? "", LimiteCredito = c.LimiteCredito };
+        mostrarFormulario = true; LimpiarMensaje();
+    }
+
+    private async Task GuardarAsync()
+    {
+        guardando = true;
+        try
+        {
+            var editando = modelo.Id.HasValue;
+            var result = await ClientesService.GuardarClienteAsync(modelo.Id, modelo.Nombre, modelo.Telefono, modelo.Email, modelo.Direccion, modelo.LimiteCredito, usuarioActualId);
+            if (!result.Exitoso) { MostrarMensaje(result.Codigo == "datos-invalidos" ? "Revisa el nombre, correo y límite de crédito. Los campos no deben superar sus longitudes permitidas." : "No se pudo guardar el cliente.", true); return; }
+            mostrarFormulario = false; MostrarMensaje(editando ? "Cliente actualizado." : "Cliente registrado."); await CargarAsync();
+        }
+        catch { MostrarMensaje("Ocurrió un error al guardar el cliente.", true); }
+        finally { guardando = false; }
+    }
+
+    private async Task CambiarEstadoAsync(ClienteListado c)
+    {
+        var accion = c.Activo ? "desactivar" : "reactivar";
+        if (!await JS.InvokeAsync<bool>("confirm", $"¿Deseas {accion} a '{c.Nombre}'?")) return;
+        var result = await ClientesService.CambiarEstadoClienteAsync(c.Id, !c.Activo, usuarioActualId);
+        if (!result.Exitoso) { MostrarMensaje("No se pudo cambiar el estado del cliente.", true); return; }
+        MostrarMensaje(c.Activo ? "Cliente desactivado." : "Cliente reactivado."); await CargarAsync();
+    }
+
+    private void Cancelar() => mostrarFormulario = false;
+    private void MostrarMensaje(string value, bool error = false) { mensaje = value; esError = error; }
+    private void LimpiarMensaje() { mensaje = null; esError = false; }
+
+    private sealed class ClienteForm
+    {
+        public long? Id { get; set; }
+        [System.ComponentModel.DataAnnotations.Required(ErrorMessage = "El nombre es obligatorio.")]
+        [System.ComponentModel.DataAnnotations.StringLength(150)] public string Nombre { get; set; } = string.Empty;
+        [System.ComponentModel.DataAnnotations.StringLength(30)] public string? Telefono { get; set; }
+        [System.ComponentModel.DataAnnotations.EmailAddress(ErrorMessage = "Introduce un correo válido.")]
+        [System.ComponentModel.DataAnnotations.StringLength(150)] public string? Email { get; set; }
+        [System.ComponentModel.DataAnnotations.StringLength(255)] public string? Direccion { get; set; }
+        [System.ComponentModel.DataAnnotations.Range(typeof(decimal), "0", "9999999999.99", ErrorMessage = "El límite debe ser un importe no negativo con dos decimales.")]
+        public decimal? LimiteCredito { get; set; }
+    }
+}

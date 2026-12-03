@@ -1,0 +1,8 @@
+<Project>
+  <PropertyGroup>
+    <Company>Z Product</Company>
+    <Product>Z Product POS</Product>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+</Project>

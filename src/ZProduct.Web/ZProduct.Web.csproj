@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>ZProduct.Web</RootNamespace>
+    <!-- Identificador del almacén de User Secrets (secrets.json). Lo usa también ZProduct.IntegrationTests. -->
+    <UserSecretsId>5389a045-6d10-4be0-a1f1-a6845087bdfd</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ZProduct.Application\ZProduct.Application.csproj" />
+    <ProjectReference Include="..\ZProduct.Infrastructure\ZProduct.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>

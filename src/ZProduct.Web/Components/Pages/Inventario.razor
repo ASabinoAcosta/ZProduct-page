@@ -1,0 +1,245 @@
+@page "/inventario"
+@attribute [Authorize(Roles = "Administrador")]
+@inject IOperacionesService Operaciones
+@inject AuthenticationStateProvider AuthenticationStateProvider
+@inject IJSRuntime JS
+
+<PageTitle>Inventario · ZProduct</PageTitle>
+
+<section class="page-heading">
+    <div>
+        <p class="dashboard-eyebrow">CONTROL DE EXISTENCIAS</p>
+        <h1>Inventario</h1>
+        <p>Registra entradas, salidas y ajustes con trazabilidad del usuario responsable.</p>
+    </div>
+    <button class="btn-primary" @onclick="AbrirMovimiento">+ Registrar movimiento</button>
+</section>
+
+@if (!string.IsNullOrWhiteSpace(mensaje))
+{
+    <div class="feedback-message @(esError ? "feedback-error" : "feedback-success")" role="status">@mensaje</div>
+}
+
+<section class="inventory-summary-grid">
+    <article class="inventory-summary-card"><span>PRODUCTOS ACTIVOS</span><strong>@inventario.Count</strong></article>
+    <article class="inventory-summary-card"><span>BAJO MÍNIMO</span><strong>@inventario.Count(p => p.BajoMinimo)</strong></article>
+    <article class="inventory-summary-card"><span>PRODUCTOS CON EXISTENCIA</span><strong>@inventario.Count(p => p.Existencia > 0)</strong></article>
+</section>
+
+@if (mostrarFormulario)
+{
+    <section class="editor-panel">
+        <div class="editor-heading">
+            <div><p class="dashboard-eyebrow">KARDEX</p><h2>Registrar movimiento</h2></div>
+            <button class="icon-close" aria-label="Cerrar formulario" @onclick="CerrarFormulario">×</button>
+        </div>
+        <div class="form-grid">
+            <div class="form-field form-field-wide">
+                <label for="mov-producto">Producto *</label>
+                <select id="mov-producto" @bind="productoSeleccionado">
+                    <option value="0">Selecciona un producto</option>
+                    @foreach (var producto in inventario)
+                    {
+                        <option value="@producto.Id">@producto.Sku · @producto.Nombre (existencia: @producto.Existencia.ToString("N3"))</option>
+                    }
+                </select>
+            </div>
+            <div class="form-field">
+                <label for="mov-tipo">Operación *</label>
+                <select id="mov-tipo" @bind="tipoOperacion">
+                    <option value="ENTRADA">Entrada de mercancía</option>
+                    <option value="SALIDA">Salida manual</option>
+                    <option value="AJUSTE">Ajuste de inventario</option>
+                </select>
+            </div>
+            @if (tipoOperacion == "AJUSTE")
+            {
+                <div class="form-field">
+                    <label for="mov-sentido">Sentido del ajuste *</label>
+                    <select id="mov-sentido" @bind="sentidoAjuste">
+                        <option value="ENTRADA">Aumentar existencia</option>
+                        <option value="SALIDA">Disminuir existencia</option>
+                    </select>
+                </div>
+            }
+            <div class="form-field">
+                <label for="mov-cantidad">Cantidad *</label>
+                <InputNumber id="mov-cantidad" TValue="decimal" @bind-Value="cantidad" min="0.001" step="0.001" />
+                <small class="field-hint">Hasta tres decimales, según la precisión de la base de datos.</small>
+            </div>
+            <div class="form-field form-field-wide">
+                <label for="mov-motivo">Motivo *</label>
+                <InputTextArea id="mov-motivo" @bind-Value="motivo" maxlength="220" rows="3" placeholder="Describe por qué se registra este movimiento..." />
+            </div>
+        </div>
+        <div class="form-hint">Cada movimiento se guarda junto con la actualización de existencia y un registro de auditoría. Los movimientos no se editan ni eliminan.</div>
+        <div class="form-actions">
+            <button class="btn-secondary" @onclick="CerrarFormulario">Cancelar</button>
+            <button class="btn-primary" disabled="@guardando" @onclick="RegistrarAsync">@(guardando ? "Registrando..." : "Guardar movimiento")</button>
+        </div>
+    </section>
+}
+
+<section class="inventory-section">
+    <div class="panel-heading"><div><p class="dashboard-eyebrow">EXISTENCIAS</p><h2>Estado del inventario</h2></div></div>
+    <div class="catalog-toolbar">
+        <div class="search-box"><label for="buscar-inventario">Buscar producto</label><input id="buscar-inventario" @bind="busqueda" @bind:event="oninput" placeholder="SKU o nombre..." /></div>
+        <button class="btn-secondary" @onclick="CargarAsync">Buscar</button>
+    </div>
+    @if (cargando)
+    {
+        <div class="empty-panel">Cargando inventario...</div>
+    }
+    else if (inventario.Count == 0)
+    {
+        <div class="empty-panel">No hay productos activos que mostrar.</div>
+    }
+    else
+    {
+        <div class="data-table-wrap">
+            <table class="data-table">
+                <thead><tr><th>Producto</th><th>Categoría</th><th>Existencia</th><th>Stock mínimo</th><th>Estado</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var producto in inventario)
+                    {
+                        <tr>
+                            <td><strong>@producto.Nombre</strong><small class="cell-subtitle">@producto.Sku</small></td>
+                            <td>@producto.Categoria</td>
+                            <td class="price-cell">@producto.Existencia.ToString("N3")</td>
+                            <td>@producto.StockMinimo.ToString("N3")</td>
+                            <td><span class="status-pill @(producto.BajoMinimo ? "status-inactive" : "status-active")">@(producto.BajoMinimo ? "Bajo mínimo" : "Normal")</span></td>
+                            <td class="table-actions"><button class="table-action" @onclick="() => SeleccionarProducto(producto.Id)">Movimiento</button></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+<section class="inventory-section">
+    <div class="panel-heading"><div><p class="dashboard-eyebrow">KARDEX</p><h2>Movimientos recientes</h2></div><button class="btn-secondary" @onclick="CargarMovimientosAsync">Actualizar</button></div>
+    @if (movimientos.Count == 0)
+    {
+        <div class="empty-panel">Todavía no hay movimientos de inventario.</div>
+    }
+    else
+    {
+        <div class="data-table-wrap">
+            <table class="data-table">
+                <thead><tr><th>Fecha</th><th>Producto</th><th>Tipo</th><th>Cantidad</th><th>Motivo</th><th>Usuario</th></tr></thead>
+                <tbody>
+                    @foreach (var movimiento in movimientos)
+                    {
+                        <tr>
+                            <td>@movimiento.Fecha.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</td>
+                            <td><strong>@movimiento.Producto</strong><small class="cell-subtitle">@movimiento.Sku</small></td>
+                            <td><span class="status-pill @(movimiento.Tipo == "ENTRADA" ? "status-active" : "status-inactive")">@(movimiento.ReferenciaTipo == "VENTA" ? "Venta · Salida" : movimiento.ReferenciaTipo == "AJUSTE" ? $"Ajuste · {(movimiento.Tipo == "ENTRADA" ? "Aumento" : "Disminución")}" : movimiento.Tipo)</span></td>
+                            <td>@movimiento.Cantidad.ToString("N3")</td>
+                            <td>@movimiento.Motivo</td>
+                            <td>@movimiento.Usuario</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <p class="table-footnote">Se muestran hasta 150 movimientos recientes. Las salidas generadas por ventas también aparecen aquí.</p>
+    }
+</section>
+
+@code {
+    private List<ProductoInventario> inventario = [];
+    private List<MovimientoListado> movimientos = [];
+    private string busqueda = string.Empty;
+    private long usuarioActualId;
+    private long productoSeleccionado;
+    private string tipoOperacion = "ENTRADA";
+    private string sentidoAjuste = "ENTRADA";
+    private decimal cantidad = 1m;
+    private string motivo = string.Empty;
+    private bool mostrarFormulario;
+    private bool cargando = true;
+    private bool guardando;
+    private bool esError;
+    private string? mensaje;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var estado = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+        long.TryParse(estado.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, out usuarioActualId);
+        await CargarAsync();
+        await CargarMovimientosAsync();
+    }
+
+    private async Task CargarAsync()
+    {
+        cargando = true;
+        try { inventario = (await Operaciones.ListarInventarioAsync(busqueda)).ToList(); }
+        catch { MostrarMensaje("No se pudo consultar el inventario.", true); }
+        finally { cargando = false; }
+    }
+
+    private async Task CargarMovimientosAsync()
+    {
+        try { movimientos = (await Operaciones.ListarMovimientosAsync()).ToList(); }
+        catch { MostrarMensaje("No se pudieron consultar los movimientos.", true); }
+    }
+
+    private void AbrirMovimiento()
+    {
+        productoSeleccionado = inventario.FirstOrDefault()?.Id ?? 0;
+        tipoOperacion = "ENTRADA";
+        sentidoAjuste = "ENTRADA";
+        cantidad = 1m;
+        motivo = string.Empty;
+        mostrarFormulario = true;
+    }
+
+    private void SeleccionarProducto(long id)
+    {
+        AbrirMovimiento();
+        productoSeleccionado = id;
+    }
+
+    private async Task RegistrarAsync()
+    {
+        LimpiarMensaje();
+        if (productoSeleccionado <= 0 || cantidad <= 0 || decimal.Round(cantidad, 3) != cantidad ||
+            string.IsNullOrWhiteSpace(motivo) || motivo.Trim().Length > 220)
+        {
+            MostrarMensaje("Completa el producto, una cantidad válida y el motivo del movimiento.", true);
+            return;
+        }
+
+        guardando = true;
+        try
+        {
+            var esAjuste = tipoOperacion == "AJUSTE";
+            var direccion = esAjuste ? sentidoAjuste : tipoOperacion;
+            var resultado = await Operaciones.RegistrarMovimientoManualAsync(
+                productoSeleccionado, direccion, cantidad, motivo, esAjuste, usuarioActualId);
+            if (!resultado.Exitoso)
+            {
+                MostrarMensaje(resultado.Codigo switch
+                {
+                    "stock-insuficiente" => "No puedes retirar más unidades de las disponibles.",
+                    "producto-inactivo" => "El producto está inactivo.",
+                    "solo-administrador" => "Esta operación está reservada al administrador.",
+                    _ => "No se pudo registrar el movimiento. Revisa los datos."
+                }, true);
+                return;
+            }
+
+            mostrarFormulario = false;
+            MostrarMensaje("Movimiento registrado y existencia actualizada.");
+            await CargarAsync();
+            await CargarMovimientosAsync();
+        }
+        catch { MostrarMensaje("No se pudo registrar el movimiento. Comprueba la conexión e inténtalo de nuevo.", true); }
+        finally { guardando = false; }
+    }
+
+    private void CerrarFormulario() => mostrarFormulario = false;
+    private void MostrarMensaje(string texto, bool error = false) { mensaje = texto; esError = error; }
+    private void LimpiarMensaje() { mensaje = null; esError = false; }
+}

@@ -1,0 +1,84 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "ZProduct.Domain", "src\ZProduct.Domain\ZProduct.Domain.csproj", "{83464C05-4D02-4D62-BE3D-D5F7AB8BED65}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "ZProduct.Application", "src\ZProduct.Application\ZProduct.Application.csproj", "{0383C1AC-7313-49ED-AAA3-A922D6B7A112}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "ZProduct.Infrastructure", "src\ZProduct.Infrastructure\ZProduct.Infrastructure.csproj", "{6E1C35D5-3734-4D03-AC27-77076F873055}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "ZProduct.Web", "src\ZProduct.Web\ZProduct.Web.csproj", "{170AE01A-0667-494A-916C-D98F4EA84225}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "ZProduct.UnitTests", "tests\ZProduct.UnitTests\ZProduct.UnitTests.csproj", "{52401C5D-CAE0-460B-8850-92030E754709}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "ZProduct.IntegrationTests", "tests\ZProduct.IntegrationTests\ZProduct.IntegrationTests.csproj", "{CC1ECF7C-2301-4F10-B592-AA32B7F90791}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{C6165E1B-3547-4DEE-BF1E-7B7A25BE9E2F}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{17B12EDD-1605-4714-BAFC-4B9A92B1D282}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "docs", "docs", "{7D54639C-C414-43F8-90E2-9160C40F6254}"
+	ProjectSection(SolutionItems) = preProject
+		docs\01_Auditoria_y_Plan_ZProduct.md = docs\01_Auditoria_y_Plan_ZProduct.md
+		docs\Analisis_Requisitos_POS.pdf = docs\Analisis_Requisitos_POS.pdf
+	EndProjectSection
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "database", "database", "{BD33657A-F54A-44F8-93EA-82096C86B3D7}"
+	ProjectSection(SolutionItems) = preProject
+		database\zpage.sql = database\zpage.sql
+	EndProjectSection
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Archivos de solución", "Archivos de solución", "{7B96AF07-079A-4B4F-8DA4-9A87C656E789}"
+	ProjectSection(SolutionItems) = preProject
+		global.json = global.json
+		Directory.Build.props = Directory.Build.props
+		.editorconfig = .editorconfig
+		.gitignore = .gitignore
+		README.md = README.md
+		ESTADO_PROYECTO.md = ESTADO_PROYECTO.md
+	EndProjectSection
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{83464C05-4D02-4D62-BE3D-D5F7AB8BED65}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{83464C05-4D02-4D62-BE3D-D5F7AB8BED65}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{83464C05-4D02-4D62-BE3D-D5F7AB8BED65}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{83464C05-4D02-4D62-BE3D-D5F7AB8BED65}.Release|Any CPU.Build.0 = Release|Any CPU
+		{0383C1AC-7313-49ED-AAA3-A922D6B7A112}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{0383C1AC-7313-49ED-AAA3-A922D6B7A112}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{0383C1AC-7313-49ED-AAA3-A922D6B7A112}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{0383C1AC-7313-49ED-AAA3-A922D6B7A112}.Release|Any CPU.Build.0 = Release|Any CPU
+		{6E1C35D5-3734-4D03-AC27-77076F873055}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{6E1C35D5-3734-4D03-AC27-77076F873055}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{6E1C35D5-3734-4D03-AC27-77076F873055}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{6E1C35D5-3734-4D03-AC27-77076F873055}.Release|Any CPU.Build.0 = Release|Any CPU
+		{170AE01A-0667-494A-916C-D98F4EA84225}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{170AE01A-0667-494A-916C-D98F4EA84225}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{170AE01A-0667-494A-916C-D98F4EA84225}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{170AE01A-0667-494A-916C-D98F4EA84225}.Release|Any CPU.Build.0 = Release|Any CPU
+		{52401C5D-CAE0-460B-8850-92030E754709}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{52401C5D-CAE0-460B-8850-92030E754709}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{52401C5D-CAE0-460B-8850-92030E754709}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{52401C5D-CAE0-460B-8850-92030E754709}.Release|Any CPU.Build.0 = Release|Any CPU
+		{CC1ECF7C-2301-4F10-B592-AA32B7F90791}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{CC1ECF7C-2301-4F10-B592-AA32B7F90791}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{CC1ECF7C-2301-4F10-B592-AA32B7F90791}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{CC1ECF7C-2301-4F10-B592-AA32B7F90791}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{83464C05-4D02-4D62-BE3D-D5F7AB8BED65} = {C6165E1B-3547-4DEE-BF1E-7B7A25BE9E2F}
+		{0383C1AC-7313-49ED-AAA3-A922D6B7A112} = {C6165E1B-3547-4DEE-BF1E-7B7A25BE9E2F}
+		{6E1C35D5-3734-4D03-AC27-77076F873055} = {C6165E1B-3547-4DEE-BF1E-7B7A25BE9E2F}
+		{170AE01A-0667-494A-916C-D98F4EA84225} = {C6165E1B-3547-4DEE-BF1E-7B7A25BE9E2F}
+		{52401C5D-CAE0-460B-8850-92030E754709} = {17B12EDD-1605-4714-BAFC-4B9A92B1D282}
+		{CC1ECF7C-2301-4F10-B592-AA32B7F90791} = {17B12EDD-1605-4714-BAFC-4B9A92B1D282}
+	EndGlobalSection
+EndGlobal

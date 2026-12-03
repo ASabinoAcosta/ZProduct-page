@@ -1,0 +1,19 @@
+## Compilación
+bin/
+obj/
+[Dd]ebug/
+[Rr]elease/
+publish/
+
+## Visual Studio
+.vs/
+*.user
+*.suo
+
+## Secretos y configuración local (nunca al repositorio)
+appsettings.Local.json
+secrets.json
+
+## Resultados de pruebas
+TestResults/
+*.trx

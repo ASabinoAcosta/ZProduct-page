@@ -1,0 +1,383 @@
+@page "/ventas"
+@attribute [Authorize(Roles = "Administrador,Cajero")]
+@inject IOperacionesService Operaciones
+@inject IClientesService ClientesService
+@inject AuthenticationStateProvider AuthenticationStateProvider
+@inject IJSRuntime JS
+
+<PageTitle>Ventas · ZProduct</PageTitle>
+
+<section class="page-heading">
+    <div>
+        <p class="dashboard-eyebrow">PUNTO DE VENTA</p>
+        <h1>Nueva venta</h1>
+        <p>Selecciona artículos, verifica el total y registra el pago.</p>
+    </div>
+    <span class="sales-mode-tag">@(modalidadVenta == "CREDITO" ? "VENTA A CRÉDITO" : "VENTA AL CONTADO")</span>
+</section>
+
+@if (!string.IsNullOrWhiteSpace(mensaje))
+{
+    <div class="feedback-message @(esError ? "feedback-error" : "feedback-success")" role="status">@mensaje</div>
+}
+
+@if (comprobanteActual is not null)
+{
+    <section class="receipt-panel">
+        <div class="editor-heading receipt-actions">
+            <div>
+                <p class="dashboard-eyebrow">OPERACIÓN CONFIRMADA</p>
+                <h2>Venta registrada</h2>
+            </div>
+            <div class="receipt-button-group">
+                <button class="btn-secondary" @onclick="ImprimirComprobanteAsync">Imprimir comprobante</button>
+                <button class="icon-close" aria-label="Cerrar comprobante" @onclick="CerrarComprobante">×</button>
+            </div>
+        </div>
+        <ComprobanteVista Comprobante="comprobanteActual" />
+    </section>
+}
+
+<div class="sales-grid">
+    <section class="sales-products-panel">
+        <div class="panel-heading">
+            <div><p class="dashboard-eyebrow">CATÁLOGO</p><h2>Seleccionar productos</h2></div>
+            <span class="muted-count">@productos.Count disponibles</span>
+        </div>
+        <div class="catalog-toolbar sales-search-toolbar">
+            <div class="search-box">
+                <label for="buscar-pos">Buscar producto</label>
+                <input id="buscar-pos" @bind="busquedaProducto" @bind:event="oninput" placeholder="Nombre o código SKU..." />
+            </div>
+            <button class="btn-secondary" @onclick="CargarProductosAsync">Buscar</button>
+        </div>
+        @if (cargando)
+        {
+            <div class="empty-panel">Cargando catálogo...</div>
+        }
+        else if (productos.Count == 0)
+        {
+            <div class="empty-panel"><strong>No hay productos disponibles.</strong><span>Comprueba que existan productos activos con existencia mayor que cero.</span></div>
+        }
+        else
+        {
+            <div class="pos-product-list">
+                @foreach (var producto in productos)
+                {
+                    <article class="pos-product-row" @key="producto.Id">
+                        <div class="pos-product-info">
+                            <strong>@producto.Nombre</strong>
+                            <span>@producto.Sku · Disponible: @producto.Existencia.ToString("N3")</span>
+                        </div>
+                        <div class="pos-product-price">
+                            <strong>@producto.Precio.ToString("N2")</strong>
+                            <button class="btn-add-product" disabled="@(CantidadEnCarrito(producto.Id) >= producto.Existencia)" @onclick="() => AgregarProducto(producto)">Añadir +</button>
+                        </div>
+                    </article>
+                }
+            </div>
+        }
+    </section>
+
+    <section class="sales-cart-panel">
+        <div class="panel-heading">
+            <div><p class="dashboard-eyebrow">RESUMEN</p><h2>Carrito</h2></div>
+            <span class="cart-count">@carrito.Count líneas</span>
+        </div>
+        @if (carrito.Count == 0)
+        {
+            <div class="cart-empty"><span class="cart-empty-icon">＋</span><strong>Tu carrito está vacío</strong><span>Añade productos del catálogo para iniciar la venta.</span></div>
+        }
+        else
+        {
+            <div class="cart-lines">
+                @foreach (var linea in carrito)
+                {
+                    <article class="cart-line" @key="linea.ProductoId">
+                        <div class="cart-line-top">
+                            <div><strong>@linea.Nombre</strong><small>@linea.Sku · @linea.Precio.ToString("N2") c/u</small></div>
+                            <button class="cart-remove" title="Quitar producto" @onclick="() => QuitarLinea(linea.ProductoId)">×</button>
+                        </div>
+                        <div class="cart-line-bottom">
+                            <label>Cantidad <InputNumber TValue="decimal" @bind-Value="linea.Cantidad" min="0.001" max="@linea.Existencia" step="0.001" /></label>
+                            <strong>@ImporteLinea(linea).ToString("N2")</strong>
+                        </div>
+                        @if (linea.Cantidad > linea.Existencia || linea.Cantidad <= 0)
+                        {
+                            <small class="validation-message">Cantidad fuera de la existencia disponible.</small>
+                        }
+                    </article>
+                }
+            </div>
+        }
+
+        <div class="sale-totals">
+            <div><span>Subtotal</span><strong>@Subtotal.ToString("N2")</strong></div>
+            <div><span>Descuentos (no habilitados)</span><strong>0.00</strong></div>
+            <div><span>Impuestos (pendientes)</span><strong>0.00</strong></div>
+            <div class="sale-total"><span>Total</span><strong>@Total.ToString("N2")</strong></div>
+        </div>
+
+        <div class="payment-fields">
+            <div class="form-field">
+                <label for="modalidad-venta">Modalidad de venta</label>
+                <select id="modalidad-venta" @bind="modalidadVenta">
+                    <option value="CONTADO">Contado</option>
+                    <option value="CREDITO">A crédito</option>
+                </select>
+            </div>
+            @if (modalidadVenta == "CREDITO")
+            {
+                <div class="form-field">
+                    <label for="cliente-venta">Cliente *</label>
+                    <select id="cliente-venta" @bind="clienteSeleccionado">
+                        <option value="0">Selecciona un cliente</option>
+                        @foreach (var cliente in clientes)
+                        {
+                            <option value="@cliente.Id">@cliente.Nombre</option>
+                        }
+                    </select>
+                </div>
+                <div class="form-field">
+                    <label for="fecha-vencimiento">Vencimiento (opcional)</label>
+                    <InputDate id="fecha-vencimiento" TValue="DateOnly?" @bind-Value="fechaVencimiento" />
+                </div>
+                @if (ClienteSeleccionado is not null)
+                {
+                    <div class="credit-customer-note">
+                        <span>Deuda pendiente total: <strong>@ClienteSeleccionado.SaldoPendiente.ToString("N2")</strong></span>
+                        <span>Límite: <strong>@(ClienteSeleccionado.LimiteCredito?.ToString("N2") ?? "Sin límite configurado")</strong></span>
+                        <small class="credit-customer-note-help">Este saldo suma todas las cuentas del cliente. En Cuentas por cobrar, el cajero solo ve las cuentas de sus propias ventas; el administrador tiene la vista global.</small>
+                    </div>
+                }
+            }
+            else
+            {
+                <div class="form-field">
+                    <label for="metodo-pago">Método de pago</label>
+                    <select id="metodo-pago" @bind="metodoPago">
+                        <option value="EFECTIVO">Efectivo</option>
+                        <option value="TARJETA">Tarjeta</option>
+                        <option value="TRANSFERENCIA">Transferencia</option>
+                        <option value="OTRO">Otro</option>
+                    </select>
+                </div>
+                @if (metodoPago == "EFECTIVO")
+                {
+                    <div class="form-field">
+                        <label for="monto-recibido">Efectivo recibido</label>
+                        <InputNumber id="monto-recibido" TValue="decimal?" @bind-Value="montoRecibido" min="0" step="0.01" />
+                        <small class="field-hint">Cambio: @CambioCalculado.ToString("N2")</small>
+                    </div>
+                }
+                else
+                {
+                    <div class="form-field">
+                        <label for="referencia-pago">Referencia (opcional)</label>
+                        <InputText id="referencia-pago" @bind-Value="referenciaPago" maxlength="100" placeholder="N.º de transacción" />
+                    </div>
+                }
+            }
+        </div>
+        <button class="btn-primary btn-checkout" disabled="@(guardando || carrito.Count == 0 || !CarritoValido)" @onclick="RegistrarVentaAsync">
+            @(guardando ? "Registrando..." : modalidadVenta == "CREDITO" ? "Registrar venta a crédito" : "Confirmar venta")
+        </button>
+        <p class="table-footnote">La venta y las salidas de inventario se guardan en una sola transacción. Las ventas a crédito crean automáticamente una cuenta por cobrar. Impuestos y descuentos permanecen deshabilitados hasta validar sus reglas.</p>
+    </section>
+</div>
+
+<section class="sales-history-section">
+    <div class="panel-heading">
+        <div><p class="dashboard-eyebrow">REGISTROS RECIENTES</p><h2>Historial de ventas</h2></div>
+        <button class="btn-secondary" @onclick="CargarHistorialAsync">Actualizar</button>
+    </div>
+    <div class="catalog-toolbar">
+        <div class="search-box"><label for="buscar-venta">Buscar por número, cajero o cliente</label><input id="buscar-venta" @bind="busquedaVentas" @bind:event="oninput" placeholder="V-000001 o nombre del cliente..." /></div>
+        <button class="btn-secondary" @onclick="CargarHistorialAsync">Buscar</button>
+    </div>
+    @if (historial.Count == 0)
+    {
+        <div class="empty-panel">Todavía no hay ventas registradas para mostrar.</div>
+    }
+    else
+    {
+        <div class="data-table-wrap">
+            <table class="data-table">
+                <thead><tr><th>Número</th><th>Fecha</th><th>Cajero</th><th>Cliente</th><th>Modalidad</th><th>Pago</th><th>Total</th><th>Estado</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var venta in historial)
+                    {
+                        <tr>
+                            <td><strong>@venta.Numero</strong></td>
+                            <td>@venta.FechaHora.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</td>
+                            <td>@venta.Cajero</td>
+                            <td>@(venta.Cliente ?? "—")</td>
+                            <td>@venta.Modalidad</td>
+                            <td>@venta.MetodoPago</td>
+                            <td class="price-cell">@venta.Total.ToString("N2")</td>
+                            <td><span class="status-pill @(venta.Estado == "COMPLETADA" ? "status-active" : "status-inactive")">@venta.Estado</span></td>
+                            <td class="table-actions"><button class="table-action" @onclick="() => VerComprobanteAsync(venta.Id)">Ver</button></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <p class="table-footnote">Se muestran hasta 100 ventas recientes. Los cajeros solo consultan sus propias ventas.</p>
+    }
+</section>
+
+@code {
+    private List<ProductoParaVenta> productos = [];
+    private List<VentaResumen> historial = [];
+    private List<LineaCarrito> carrito = [];
+    private List<ClienteVentaOpcion> clientes = [];
+    private string modalidadVenta = "CONTADO";
+    private long clienteSeleccionado;
+    private DateOnly? fechaVencimiento;
+    private ClienteVentaOpcion? ClienteSeleccionado => clientes.FirstOrDefault(c => c.Id == clienteSeleccionado);
+    private string busquedaProducto = string.Empty;
+    private string busquedaVentas = string.Empty;
+    private string metodoPago = "EFECTIVO";
+    private decimal? montoRecibido;
+    private string? referenciaPago;
+    private long usuarioActualId;
+    private bool cargando = true;
+    private bool guardando;
+    private bool esError;
+    private string? mensaje;
+    private ComprobanteVenta? comprobanteActual;
+
+    private decimal Subtotal => decimal.Round(carrito.Sum(ImporteLinea), 2, MidpointRounding.AwayFromZero);
+    private decimal Total => Subtotal;
+    private decimal CambioCalculado => metodoPago == "EFECTIVO" && montoRecibido.HasValue && montoRecibido.Value >= Total
+        ? decimal.Round(montoRecibido.Value - Total, 2, MidpointRounding.AwayFromZero) : 0m;
+    private bool CarritoValido => carrito.Count > 0 && carrito.All(x => x.Cantidad > 0 && x.Cantidad <= x.Existencia &&
+        decimal.Round(x.Cantidad, 3) == x.Cantidad) && Total > 0 &&
+        (modalidadVenta == "CREDITO" ? clienteSeleccionado > 0 :
+            (metodoPago != "EFECTIVO" || (montoRecibido.HasValue && montoRecibido.Value >= Total && decimal.Round(montoRecibido.Value, 2) == montoRecibido.Value)));
+
+    protected override async Task OnInitializedAsync()
+    {
+        var estado = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+        long.TryParse(estado.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, out usuarioActualId);
+        await CargarClientesAsync();
+        await CargarProductosAsync();
+        await CargarHistorialAsync();
+    }
+
+    private async Task CargarClientesAsync()
+    {
+        try { clientes = (await ClientesService.ListarClientesParaVentaAsync(usuarioActualId)).ToList(); }
+        catch { MostrarMensaje("No se pudieron cargar los clientes para ventas a crédito.", true); }
+    }
+
+    private async Task CargarProductosAsync()
+    {
+        cargando = true;
+        try { productos = (await Operaciones.BuscarProductosParaVentaAsync(busquedaProducto)).ToList(); }
+        catch { MostrarMensaje("No se pudo cargar el catálogo de ventas.", true); }
+        finally { cargando = false; }
+    }
+
+    private async Task CargarHistorialAsync()
+    {
+        try { historial = (await Operaciones.ListarVentasAsync(usuarioActualId, busquedaVentas)).ToList(); }
+        catch { MostrarMensaje("No se pudo consultar el historial de ventas.", true); }
+    }
+
+    private decimal CantidadEnCarrito(long productoId)
+        => carrito.FirstOrDefault(x => x.ProductoId == productoId)?.Cantidad ?? 0m;
+
+    private void AgregarProducto(ProductoParaVenta producto)
+    {
+        LimpiarMensaje();
+        var linea = carrito.FirstOrDefault(x => x.ProductoId == producto.Id);
+        if (linea is null) carrito.Add(new LineaCarrito(producto.Id, producto.Sku, producto.Nombre, producto.Precio, 1m, producto.Existencia));
+        else if (linea.Cantidad + 1m <= producto.Existencia) linea.Cantidad += 1m;
+        else MostrarMensaje("No hay existencia suficiente para agregar otra unidad.", true);
+        if (metodoPago == "EFECTIVO" && (!montoRecibido.HasValue || montoRecibido.Value < Total)) montoRecibido = Total;
+    }
+
+    private void QuitarLinea(long productoId) => carrito.RemoveAll(x => x.ProductoId == productoId);
+    private static decimal ImporteLinea(LineaCarrito linea)
+        => decimal.Round(linea.Precio * linea.Cantidad, 2, MidpointRounding.AwayFromZero);
+
+    private async Task RegistrarVentaAsync()
+    {
+        LimpiarMensaje();
+        if (!CarritoValido) { MostrarMensaje("Revisa las cantidades, la existencia, el cliente y los datos de pago.", true); return; }
+        // InputDate trabaja con DateOnly?, igual que fecha_vencimiento en PostgreSQL.
+        // No se convierte a texto ni a DateTime para evitar incompatibilidades de binding.
+        DateOnly? vencimiento = modalidadVenta == "CREDITO" ? fechaVencimiento : null;
+
+        guardando = true;
+        try
+        {
+            var esVentaCredito = modalidadVenta == "CREDITO";
+            var lineas = carrito.Select(x => new LineaVentaSolicitud(x.ProductoId, x.Cantidad)).ToList();
+            var resultado = esVentaCredito
+                ? await Operaciones.RegistrarVentaCreditoAsync(lineas, clienteSeleccionado, vencimiento, usuarioActualId)
+                : await Operaciones.RegistrarVentaContadoAsync(lineas, metodoPago,
+                    metodoPago == "EFECTIVO" ? montoRecibido : null, referenciaPago, usuarioActualId);
+
+            if (!resultado.Exitoso || resultado.Comprobante is null)
+            {
+                MostrarMensaje(resultado.Codigo switch
+                {
+                    "stock-insuficiente" => "La existencia cambió y ya no alcanza para completar la venta. Actualiza el catálogo.",
+                    "producto-inactivo" => "Uno de los productos fue desactivado. Actualiza el catálogo.",
+                    "impuesto-pendiente-de-definir" => "Este producto tiene un impuesto asignado, pero la política de impuestos aún no está definida.",
+                    "efectivo-insuficiente" => "El efectivo recibido no cubre el total.",
+                    "limite-credito-excedido" => "El importe superaría el límite de crédito configurado para este cliente.",
+                    "cliente-inactivo" => "El cliente está inactivo y no puede recibir nuevas ventas a crédito.",
+                    "cliente-no-encontrado" => "El cliente seleccionado ya no existe. Actualiza la lista.",
+                    "precio-no-valido" => "Hay un producto con precio cero o no válido.",
+                    "usuario-no-autorizado" => "Tu usuario no tiene permiso para registrar ventas.",
+                    _ => "No se pudo registrar la venta. Revisa los datos e inténtalo nuevamente."
+                }, true);
+                return;
+            }
+
+            comprobanteActual = resultado.Comprobante;
+            carrito.Clear();
+            montoRecibido = null;
+            referenciaPago = null;
+            clienteSeleccionado = 0;
+            fechaVencimiento = null;
+            modalidadVenta = "CONTADO";
+            MostrarMensaje(esVentaCredito
+                ? $"Venta {resultado.Comprobante.Numero} registrada y cuenta por cobrar creada."
+                : $"Venta {resultado.Comprobante.Numero} registrada correctamente.");
+            await CargarProductosAsync();
+            await CargarHistorialAsync();
+            await CargarClientesAsync();
+        }
+        catch { MostrarMensaje("Ocurrió un error al registrar la venta. No repitas la operación sin verificar antes el historial.", true); }
+        finally { guardando = false; }
+    }
+
+    private async Task VerComprobanteAsync(long id)
+    {
+        try
+        {
+            comprobanteActual = await Operaciones.ObtenerComprobanteAsync(id, usuarioActualId);
+            if (comprobanteActual is null) MostrarMensaje("No tienes permiso para consultar este comprobante.", true);
+        }
+        catch { MostrarMensaje("No se pudo cargar el comprobante.", true); }
+    }
+
+    private async Task ImprimirComprobanteAsync() => await JS.InvokeVoidAsync("window.print");
+    private void CerrarComprobante() => comprobanteActual = null;
+    private void MostrarMensaje(string texto, bool error = false) { mensaje = texto; esError = error; }
+    private void LimpiarMensaje() { mensaje = null; esError = false; }
+
+    private sealed class LineaCarrito(long productoId, string sku, string nombre, decimal precio, decimal cantidad, decimal existencia)
+    {
+        public long ProductoId { get; } = productoId;
+        public string Sku { get; } = sku;
+        public string Nombre { get; } = nombre;
+        public decimal Precio { get; } = precio;
+        public decimal Cantidad { get; set; } = cantidad;
+        public decimal Existencia { get; } = existencia;
+    }
+}

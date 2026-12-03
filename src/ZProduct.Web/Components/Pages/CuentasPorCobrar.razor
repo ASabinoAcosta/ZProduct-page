@@ -1,0 +1,218 @@
+@page "/cuentas-por-cobrar"
+@attribute [Authorize(Roles = "Administrador,Cajero")]
+@inject ICuentasPorCobrarService CuentasService
+@inject AuthenticationStateProvider AuthenticationStateProvider
+
+<PageTitle>Cuentas por cobrar · ZProduct</PageTitle>
+
+<section class="page-heading">
+    <div>
+        <p class="dashboard-eyebrow">CRÉDITO Y COBRANZA</p>
+        <h1>Cuentas por cobrar</h1>
+        <p>Consulta los saldos pendientes y registra pagos parciales o totales.</p>
+    </div>
+</section>
+
+<div class="account-scope-note">
+    @if (esAdministrador)
+    {
+        <strong>Vista global de administración.</strong>
+        <span>Puedes consultar todas las cuentas y registrar abonos en cualquier cuenta pendiente.</span>
+    }
+    else
+    {
+        <strong>Vista de cajero.</strong>
+        <span>Aquí aparecen las cuentas de tus propias ventas. Las ventas registradas por el administrador u otro cajero se reservan a la vista global del administrador.</span>
+    }
+</div>
+
+@if (!string.IsNullOrWhiteSpace(mensaje)) { <div class="feedback-message @(esError ? "feedback-error" : "feedback-success")" role="status">@mensaje</div> }
+
+<section class="inventory-summary-grid">
+    <article class="inventory-summary-card"><span>PENDIENTES EN RESULTADOS</span><strong>@cuentas.Count(c => c.Estado == "PENDIENTE")</strong></article>
+    <article class="inventory-summary-card"><span>SALDO PENDIENTE VISIBLE</span><strong>@cuentas.Where(c => c.Estado == "PENDIENTE").Sum(c => c.SaldoPendiente).ToString("N2")</strong></article>
+    <article class="inventory-summary-card"><span>PAGADAS EN RESULTADOS</span><strong>@cuentas.Count(c => c.Estado == "PAGADA")</strong></article>
+</section>
+
+<div class="catalog-toolbar">
+    <div class="search-box"><label for="buscar-cxc">Buscar cliente o venta</label><input id="buscar-cxc" @bind="busqueda" @bind:event="oninput" placeholder="Nombre o número de venta..." /></div>
+    <div class="search-box"><label for="filtro-cxc">Estado</label><select id="filtro-cxc" @bind="estadoFiltro"><option value="PENDIENTE">Pendientes</option><option value="PAGADA">Pagadas</option><option value="TODAS">Todas</option></select></div>
+    <button class="btn-secondary" @onclick="CargarAsync">Filtrar</button>
+</div>
+
+@if (cargando) { <div class="empty-panel">Cargando cuentas...</div> }
+else if (cuentas.Count == 0)
+{
+    <div class="empty-panel">
+        <strong>No hay cuentas para mostrar con este filtro.</strong>
+        @if (esAdministrador)
+        {
+            <span>Comprueba que el filtro esté en Pendientes o selecciona Todas para incluir cuentas ya pagadas.</span>
+        }
+        else
+        {
+            <span>Solo se muestran las cuentas originadas por tus propias ventas. Si la venta se registró con otra cuenta de usuario, el administrador puede consultarla en la vista global.</span>
+        }
+    </div>
+}
+else
+{
+    <div class="data-table-wrap"><table class="data-table accounts-table">
+        <thead><tr><th>Venta</th><th>Cliente</th><th>Fecha</th><th>Vencimiento</th><th>Original</th><th>Saldo</th><th>Estado</th><th>Acciones</th></tr></thead>
+        <tbody>
+            @foreach (var cuenta in cuentas)
+            {
+                <tr>
+                    <td><strong>@cuenta.NumeroVenta</strong><small class="cell-subtitle">Cajero: @cuenta.Cajero</small></td>
+                    <td><strong>@cuenta.Cliente</strong><small class="cell-subtitle">@(cuenta.Telefono ?? "Sin teléfono")</small></td>
+                    <td>@cuenta.FechaCreacion.ToLocalTime().ToString("dd/MM/yyyy")</td>
+                    <td>@(cuenta.FechaVencimiento?.ToString("dd/MM/yyyy") ?? "Sin fecha")</td>
+                    <td>@cuenta.MontoOriginal.ToString("N2")</td>
+                    <td class="price-cell">@cuenta.SaldoPendiente.ToString("N2")</td>
+                    <td><span class="status-pill @(cuenta.Estado == "PENDIENTE" ? "status-inactive" : "status-active")">@cuenta.Estado</span></td>
+                    <td class="table-actions">
+                        <button class="table-action" @onclick="() => SeleccionarCuentaAsync(cuenta)">Detalle</button>
+                        @if (cuenta.Estado == "PENDIENTE")
+                        {
+                            <button class="table-action table-action-primary" @onclick="() => AbrirAbonoAsync(cuenta)">Abonar</button>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table></div>
+    <p class="table-footnote">El botón <strong>Abonar</strong> registra un pago parcial o total. También puedes abrir el detalle de una cuenta pendiente y registrar el abono desde allí.</p>
+}
+
+@if (cuentaSeleccionada is not null)
+{
+    <section class="editor-panel">
+        <div class="editor-heading">
+            <div>
+                <p class="dashboard-eyebrow">HISTORIAL DE COBROS</p>
+                <h2>@cuentaSeleccionada.NumeroVenta · @cuentaSeleccionada.Cliente</h2>
+            </div>
+            <div class="editor-header-actions">
+                @if (cuentaSeleccionada.Estado == "PENDIENTE")
+                {
+                    <button class="btn-primary btn-compact" @onclick="() => AbrirAbonoAsync(cuentaSeleccionada!)">Registrar abono</button>
+                }
+                <button class="icon-close" aria-label="Cerrar detalle" @onclick="CerrarDetalle">×</button>
+            </div>
+        </div>
+        <div class="inventory-summary-grid">
+            <article class="inventory-summary-card"><span>MONTO ORIGINAL</span><strong>@cuentaSeleccionada.MontoOriginal.ToString("N2")</strong></article>
+            <article class="inventory-summary-card"><span>SALDO ACTUAL</span><strong>@cuentaSeleccionada.SaldoPendiente.ToString("N2")</strong></article>
+            <article class="inventory-summary-card"><span>ESTADO</span><strong>@cuentaSeleccionada.Estado</strong></article>
+        </div>
+        @if (abonos.Count == 0) { <div class="empty-panel">Todavía no se han registrado abonos.</div> }
+        else
+        {
+            <div class="data-table-wrap"><table class="data-table"><thead><tr><th>Fecha</th><th>Importe</th><th>Método</th><th>Referencia</th><th>Registrado por</th><th>Estado</th></tr></thead><tbody>
+                @foreach (var abono in abonos)
+                {
+                    <tr><td>@abono.Fecha.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</td><td class="price-cell">@abono.Monto.ToString("N2")</td><td>@abono.MetodoPago</td><td>@(abono.Referencia ?? "—")</td><td>@abono.Usuario</td><td>@abono.Estado</td></tr>
+                }
+            </tbody></table></div>
+        }
+    </section>
+}
+
+@if (cuentaParaAbonar is not null)
+{
+    <section class="editor-panel">
+        <div class="editor-heading"><div><p class="dashboard-eyebrow">REGISTRAR COBRO</p><h2>Abono para @cuentaParaAbonar.Cliente</h2></div><button class="icon-close" aria-label="Cerrar formulario" @onclick="CerrarAbono">×</button></div>
+        <div class="readonly-stock"><span>Saldo pendiente</span><strong>@cuentaParaAbonar.SaldoPendiente.ToString("N2")</strong><small>El importe del abono no puede superar este saldo.</small></div>
+        <div class="form-grid">
+            <div class="form-field"><label for="abono-monto">Importe *</label><InputNumber id="abono-monto" TValue="decimal" @bind-Value="montoAbono" min="0.01" max="@cuentaParaAbonar.SaldoPendiente" step="0.01" /></div>
+            <div class="form-field"><label for="abono-metodo">Método de pago *</label><select id="abono-metodo" @bind="metodoAbono"><option value="EFECTIVO">Efectivo</option><option value="TARJETA">Tarjeta</option><option value="TRANSFERENCIA">Transferencia</option><option value="OTRO">Otro</option></select></div>
+            <div class="form-field form-field-wide"><label for="abono-referencia">Referencia (opcional)</label><InputText id="abono-referencia" @bind-Value="referenciaAbono" maxlength="100" placeholder="N.º de transacción o nota" /></div>
+        </div>
+        <div class="form-hint">Los abonos son registros históricos: no se editan ni eliminan desde esta pantalla. Si hay un error, debe documentarse mediante el procedimiento de corrección que se defina.</div>
+        <div class="form-actions"><button class="btn-secondary" @onclick="CerrarAbono">Cancelar</button><button class="btn-primary" disabled="@guardando" @onclick="RegistrarAbonoAsync">@(guardando ? "Registrando..." : "Confirmar abono")</button></div>
+    </section>
+}
+
+@code {
+    private List<CuentaPorCobrarListado> cuentas = [];
+    private List<AbonoListado> abonos = [];
+    private CuentaPorCobrarListado? cuentaSeleccionada;
+    private CuentaPorCobrarListado? cuentaParaAbonar;
+    private string busqueda = string.Empty;
+    private string estadoFiltro = "PENDIENTE";
+    private string metodoAbono = "EFECTIVO";
+    private string? referenciaAbono;
+    private decimal montoAbono;
+    private long usuarioActualId;
+    private bool esAdministrador;
+    private bool cargando = true, guardando, esError;
+    private string? mensaje;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var auth = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+        long.TryParse(auth.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, out usuarioActualId);
+        esAdministrador = auth.User.IsInRole("Administrador");
+        await CargarAsync();
+    }
+
+    private async Task CargarAsync()
+    {
+        cargando = true;
+        try { cuentas = (await CuentasService.ListarCuentasAsync(busqueda, estadoFiltro, usuarioActualId)).ToList(); }
+        catch { MostrarMensaje("No se pudieron consultar las cuentas por cobrar.", true); }
+        finally { cargando = false; }
+    }
+
+    private async Task SeleccionarCuentaAsync(CuentaPorCobrarListado cuenta)
+    {
+        cuentaSeleccionada = cuenta;
+        try { abonos = (await CuentasService.ListarAbonosAsync(cuenta.Id, usuarioActualId)).ToList(); }
+        catch { abonos = []; MostrarMensaje("No se pudo cargar el historial de abonos.", true); }
+    }
+
+    private void AbrirAbonoAsync(CuentaPorCobrarListado cuenta)
+    {
+        cuentaParaAbonar = cuenta; montoAbono = cuenta.SaldoPendiente; metodoAbono = "EFECTIVO"; referenciaAbono = null; LimpiarMensaje();
+    }
+
+    private async Task RegistrarAbonoAsync()
+    {
+        if (cuentaParaAbonar is null) return;
+        guardando = true;
+        try
+        {
+            var result = await CuentasService.RegistrarAbonoAsync(cuentaParaAbonar.Id, montoAbono, metodoAbono, referenciaAbono, usuarioActualId);
+            if (!result.Exitoso)
+            {
+                MostrarMensaje(result.Codigo switch
+                {
+                    "abono-supera-saldo" => "El importe supera el saldo pendiente actualizado. Revisa la cuenta.",
+                    "cuenta-no-pendiente" => "La cuenta ya no está pendiente.",
+                    "sin-permiso" => "No tienes permiso para registrar abonos en esta cuenta.",
+                    "cuenta-no-encontrada" => "La cuenta ya no existe.",
+                    _ => "No se pudo registrar el abono. Comprueba el importe y el método de pago."
+                }, true);
+                await CargarAsync();
+                return;
+            }
+            var cuentaId = cuentaParaAbonar.Id;
+            cuentaParaAbonar = null;
+            MostrarMensaje($"Abono registrado. Nuevo saldo: {(result.SaldoPendiente ?? 0m):N2}.");
+            await CargarAsync();
+            if (cuentaSeleccionada?.Id == cuentaId)
+            {
+                var actualizada = cuentas.FirstOrDefault(c => c.Id == cuentaId);
+                if (actualizada is not null) await SeleccionarCuentaAsync(actualizada);
+                else CerrarDetalle();
+            }
+        }
+        catch { MostrarMensaje("Ocurrió un error al registrar el abono. Comprueba el historial antes de repetirlo.", true); }
+        finally { guardando = false; }
+    }
+
+    private void CerrarDetalle() { cuentaSeleccionada = null; abonos.Clear(); }
+    private void CerrarAbono() => cuentaParaAbonar = null;
+    private void MostrarMensaje(string value, bool error = false) { mensaje = value; esError = error; }
+    private void LimpiarMensaje() { mensaje = null; esError = false; }
+}

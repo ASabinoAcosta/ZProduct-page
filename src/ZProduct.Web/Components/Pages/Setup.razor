@@ -1,0 +1,73 @@
+@page "/setup"
+@attribute [AllowAnonymous]
+@layout AuthLayout
+@using Microsoft.AspNetCore.Authorization
+@inject IAutenticacionService Autenticacion
+@inject NavigationManager Navigation
+
+<PageTitle>Configuración inicial · ZProduct</PageTitle>
+
+<div class="auth-page">
+    <section class="auth-brand" aria-label="ZProduct">
+        <img class="auth-logo" src="/img/logo-blanco.png" alt="ZProduct" />
+        <p>Sistema de Punto de Venta</p>
+        <span class="auth-divider"></span>
+        <p class="auth-tagline">Primer acceso</p>
+        <small>© @DateTime.Now.Year ZProduct</small>
+    </section>
+
+    <section class="auth-panel">
+        <div class="auth-card auth-card-setup">
+            <p class="auth-eyebrow">CONFIGURACIÓN INICIAL</p>
+            <h1>Crear administrador</h1>
+            <p class="auth-description">Registra la cuenta que administrará ZProduct.</p>
+
+            @if (!string.IsNullOrWhiteSpace(MensajeError))
+            {
+                <div class="auth-alert" role="alert">@MensajeError</div>
+            }
+
+            <form action="/auth/bootstrap" method="post" class="auth-form">
+                <AntiforgeryToken />
+                <label for="nombre">Nombre completo</label>
+                <input id="nombre" name="nombre" type="text" maxlength="150" autocomplete="name" required />
+
+                <label for="username">Nombre de usuario</label>
+                <input id="username" name="username" type="text" maxlength="50" autocomplete="username" required />
+
+                <label for="email">Correo electrónico <span>(opcional)</span></label>
+                <input id="email" name="email" type="email" maxlength="150" autocomplete="email" />
+
+                <label for="password">Contraseña</label>
+                <input id="password" name="password" type="password" minlength="8" autocomplete="new-password" required />
+
+                <label for="confirmPassword">Confirmar contraseña</label>
+                <input id="confirmPassword" name="confirmPassword" type="password" minlength="8" autocomplete="new-password" required />
+
+                <button type="submit" class="auth-submit" data-loading-label="Creando cuenta…">Crear administrador</button>
+            </form>
+        </div>
+    </section>
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "error")]
+    public string? Error { get; set; }
+
+    private string? MensajeError => Error switch
+    {
+        "password-mismatch" => "Las contraseñas no coinciden.",
+        "password-short" => "La contraseña debe tener al menos 8 caracteres.",
+        "already-created" => "La configuración inicial ya fue completada. Inicia sesión.",
+        "role-missing" => "No se encontró el rol Administrador en la base de datos.",
+        "duplicate" => "El usuario o correo ya está registrado.",
+        "invalid" => "Revisa los datos: hay campos inválidos o exceden la longitud permitida.",
+        _ => null
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!await Autenticacion.RequiereConfiguracionInicialAsync())
+            Navigation.NavigateTo("/login", replace: true);
+    }
+}
