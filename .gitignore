@@ -17,3 +17,7 @@ secrets.json
 ## Resultados de pruebas
 TestResults/
 *.trx
+
+# Respaldos locales de PostgreSQL (contienen datos de negocio)
+/backups/*
+!/backups/.gitkeep

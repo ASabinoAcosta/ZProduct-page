@@ -61,6 +61,26 @@ public class Venta
         Estado = "COMPLETADA";
     }
 
+    /// <summary>
+    /// Anula la venta sin eliminarla. La operación financiera y la restitución de inventario
+    /// deben ejecutarse en la misma transacción de persistencia.
+    /// </summary>
+    public void Anular(string motivo, long anuladaPor)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(motivo);
+        motivo = motivo.Trim();
+        if (motivo.Length > 255) throw new ArgumentOutOfRangeException(nameof(motivo));
+        if (anuladaPor <= 0) throw new ArgumentOutOfRangeException(nameof(anuladaPor));
+        if (Estado != "COMPLETADA")
+            throw new InvalidOperationException("Solo se pueden anular ventas completadas.");
+
+        Estado = "ANULADA";
+        MotivoAnulacion = motivo;
+        AnuladaPor = anuladaPor;
+        AnuladaAt = DateTime.UtcNow;
+        UpdatedAt = DateTime.UtcNow;
+    }
+
     private static void ValidarImporte(decimal valor, string nombre)
     {
         if (valor < 0 || valor > 9999999999.99m || decimal.Round(valor, 2) != valor)

@@ -17,6 +17,14 @@ public sealed class Abono
 
     private Abono() { }
 
+    /// <summary>Marca el abono como anulado cuando su importe se devuelve al cliente.</summary>
+    public void Anular()
+    {
+        if (Estado != "ACTIVO")
+            throw new InvalidOperationException("Solo se pueden anular abonos activos.");
+        Estado = "ANULADO";
+    }
+
     public Abono(long cuentaPorCobrarId, decimal monto, string metodoPago, string? referencia, long usuarioId)
     {
         metodoPago = (metodoPago ?? string.Empty).Trim().ToUpperInvariant();

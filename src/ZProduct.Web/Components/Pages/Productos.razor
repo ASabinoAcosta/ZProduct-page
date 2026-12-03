@@ -1,6 +1,7 @@
 @page "/productos"
 @attribute [Authorize]
 @inject ICatalogoService Catalogo
+@inject AuthenticationStateProvider AuthenticationStateProvider
 @inject IJSRuntime JS
 
 <PageTitle>Productos · ZProduct</PageTitle>
@@ -192,9 +193,12 @@ else
     private bool guardando;
     private bool esError;
     private string? mensaje;
+    private long usuarioActualId;
 
     protected override async Task OnInitializedAsync()
     {
+        var estado = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+        long.TryParse(estado.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, out usuarioActualId);
         await CargarCategoriasAsync();
         await CargarAsync();
     }
@@ -249,7 +253,7 @@ else
         {
             var esEdicion = modelo.Id.HasValue;
             var resultado = await Catalogo.GuardarProductoAsync(modelo.Id, modelo.Sku, modelo.Nombre,
-                modelo.Descripcion, modelo.CategoriaId, modelo.Costo, modelo.Precio, modelo.StockMinimo);
+                modelo.Descripcion, modelo.CategoriaId, modelo.Costo, modelo.Precio, modelo.StockMinimo, usuarioActualId);
             if (!resultado.Exitoso)
             {
                 MostrarMensaje(resultado.Codigo switch
@@ -257,6 +261,7 @@ else
                     "sku-duplicado" => "Ese código / SKU ya está registrado, incluso si el producto está inactivo.",
                     "categoria-no-encontrada" => "La categoría seleccionada ya no existe.",
                     "categoria-inactiva" => "No puedes asignar un producto nuevo o cambiarlo a una categoría inactiva.",
+                    "solo-administrador" => "La operación requiere permisos de Administrador.",
                     "no-encontrado" => "El producto ya no existe. Actualiza la lista.",
                     _ => "Revisa los datos: costos y precios admiten dos decimales; el stock mínimo, tres. Ningún valor puede ser negativo."
                 }, true);
@@ -279,7 +284,7 @@ else
         var accion = producto.Activo ? "desactivar" : "reactivar";
         if (!await JS.InvokeAsync<bool>("confirm", $"¿Deseas {accion} el producto '{producto.Nombre}'?")) return;
 
-        var resultado = await Catalogo.CambiarEstadoProductoAsync(producto.Id, !producto.Activo);
+        var resultado = await Catalogo.CambiarEstadoProductoAsync(producto.Id, !producto.Activo, usuarioActualId);
         if (!resultado.Exitoso)
         {
             MostrarMensaje(resultado.Codigo == "categoria-inactiva"

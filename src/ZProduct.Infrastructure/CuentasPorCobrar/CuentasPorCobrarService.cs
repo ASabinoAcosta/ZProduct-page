@@ -96,14 +96,21 @@ public sealed class CuentasPorCobrarService(IDbContextFactory<PosDbContext> cont
 
         try
         {
+            var datosAntes = JsonSerializer.Serialize(new
+            {
+                cuenta.VentaId, cuenta.ClienteId,
+                saldoPendiente = cuenta.SaldoPendiente, cuenta.Estado
+            });
             cuenta.AplicarAbono(monto);
-            db.Abonos.Add(new Abono(cuenta.Id, monto, metodoPago, referencia, usuarioActualId));
+            var abono = new Abono(cuenta.Id, monto, metodoPago, referencia, usuarioActualId);
+            db.Abonos.Add(abono);
+            var datosDespues = JsonSerializer.Serialize(new
+            {
+                cuenta.VentaId, cuenta.ClienteId, monto, metodoPago,
+                saldoPendiente = cuenta.SaldoPendiente, cuenta.Estado, referencia
+            });
             db.Auditoria.Add(new RegistroAuditoria(usuarioActualId, "ABONO_REGISTRADO", "CUENTA_POR_COBRAR",
-                cuenta.Id, JsonSerializer.Serialize(new
-                {
-                    cuenta.VentaId, cuenta.ClienteId, monto, metodoPago,
-                    saldoPendiente = cuenta.SaldoPendiente, cuenta.Estado, referencia
-                })));
+                cuenta.Id, datosDespues, datosAntes));
             await db.SaveChangesAsync(cancellationToken);
             await tx.CommitAsync(cancellationToken);
             return new(true, "abono-registrado", cuenta.SaldoPendiente);

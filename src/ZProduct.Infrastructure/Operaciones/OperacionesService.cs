@@ -12,9 +12,9 @@ using ZProduct.Infrastructure.Persistencia;
 namespace ZProduct.Infrastructure.Operaciones;
 
 /// <summary>
-/// Operaciones transaccionales del MVP: venta al contado e inventario.
+/// Operaciones transaccionales del MVP: ventas al contado/crédito, anulación total e inventario.
 /// La lectura/bloqueo de productos se realiza dentro de la transacción para evitar
-/// vender existencias que otra operación ya haya consumido.
+/// vender existencias que otra operación ya haya consumido o reintegrarlas dos veces.
 /// </summary>
 public sealed class OperacionesService(IDbContextFactory<PosDbContext> contextFactory) : IOperacionesService
 {
@@ -174,7 +174,14 @@ public sealed class OperacionesService(IDbContextFactory<PosDbContext> contextFa
             var datosAuditoria = JsonSerializer.Serialize(new
             {
                 venta.Numero, venta.Total, venta.Modalidad, venta.ClienteId,
-                lineas = lineasCalculadas.Select(x => new { x.Producto.Id, x.Producto.Sku, x.Cantidad, x.Producto.Precio })
+                metodoPago = esCredito ? "CREDITO" : metodoPago,
+                montoRecibido = esCredito ? null : montoRecibido,
+                cambio,
+                lineas = lineasCalculadas.Select(x => new
+                {
+                    productoId = x.Producto.Id, x.Producto.Sku, x.Producto.Nombre,
+                    x.Cantidad, precioUnitario = x.Producto.Precio, x.Importe
+                })
             });
             db.Auditoria.Add(new RegistroAuditoria(usuarioActualId, "VENTA_REGISTRADA", "VENTA", venta.Id, datosAuditoria));
             await db.SaveChangesAsync(cancellationToken);
@@ -202,40 +209,314 @@ public sealed class OperacionesService(IDbContextFactory<PosDbContext> contextFa
         }
     }
 
-    public async Task<IReadOnlyList<VentaResumen>> ListarVentasAsync(
-        long usuarioActualId, string? busqueda, CancellationToken cancellationToken = default)
+    public async Task<ResultadoAnulacionVenta> AnularVentaAsync(
+        long ventaId, string motivo, long usuarioActualId, bool confirmacionFisicaYFinanciera,
+        CancellationToken cancellationToken = default)
     {
+        motivo = (motivo ?? string.Empty).Trim();
+        if (ventaId <= 0 || usuarioActualId <= 0 || !confirmacionFisicaYFinanciera ||
+            string.IsNullOrWhiteSpace(motivo) || motivo.Length > 255)
+            return new(false, "datos-invalidos");
+
+        await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var transaccion = await db.Database.BeginTransactionAsync(cancellationToken);
+
+        async Task<ResultadoAnulacionVenta> RechazarAsync(string codigo)
+        {
+            await transaccion.RollbackAsync(cancellationToken);
+            return new(false, codigo);
+        }
+
+        var usuario = await db.Usuarios.Include(u => u.Rol)
+            .SingleOrDefaultAsync(u => u.Id == usuarioActualId && u.Activo, cancellationToken);
+        if (usuario?.Rol?.Nombre != NombresDeRol.Administrador)
+            return await RechazarAsync("solo-administrador");
+
+        // Bloquear primero la venta. Una segunda solicitud de anulación esperará y,
+        // al continuar, encontrará Estado=ANULADA: nunca podrá duplicar reembolsos.
+        var ventasBloqueadas = await db.Ventas
+            .FromSqlInterpolated($"SELECT * FROM pos.ventas WHERE id = {ventaId} FOR UPDATE")
+            .ToListAsync(cancellationToken);
+        var venta = ventasBloqueadas.SingleOrDefault();
+        if (venta is null) return await RechazarAsync("venta-no-encontrada");
+        if (venta.Estado != "COMPLETADA") return await RechazarAsync("venta-ya-anulada");
+        if (await db.Reembolsos.AnyAsync(r => r.VentaId == ventaId, cancellationToken))
+            return await RechazarAsync("reembolso-existente");
+
+        var detalles = await db.DetallesVenta
+            .Where(d => d.VentaId == ventaId)
+            .OrderBy(d => d.Id)
+            .ToListAsync(cancellationToken);
+        if (detalles.Count == 0 || detalles.Any(d => d.Cantidad <= 0m))
+            return await RechazarAsync("detalle-venta-inconsistente");
+
+        CuentaPorCobrar? cuenta = null;
+        List<Abono> abonosActivos = [];
+        List<PagoVenta> pagosVenta = [];
+        decimal importeReembolsado;
+        decimal saldoCreditoAnulado = 0m;
+
+        if (venta.Modalidad == "CONTADO")
+        {
+            if (await db.CuentasPorCobrar.AnyAsync(c => c.VentaId == ventaId, cancellationToken))
+                return await RechazarAsync("cuenta-credito-inconsistente");
+
+            pagosVenta = await db.PagosVenta
+                .Where(p => p.VentaId == ventaId)
+                .OrderBy(p => p.Id)
+                .ToListAsync(cancellationToken);
+            if (pagosVenta.Count == 0 || pagosVenta.Any(p => p.Monto <= 0m) ||
+                pagosVenta.Sum(p => p.Monto) != venta.Total)
+                return await RechazarAsync("pago-inconsistente");
+
+            importeReembolsado = pagosVenta.Sum(p => p.Monto);
+        }
+        else if (venta.Modalidad == "CREDITO")
+        {
+            if (venta.ClienteId is null)
+                return await RechazarAsync("cuenta-credito-inconsistente");
+
+            var cuentasBloqueadas = await db.CuentasPorCobrar
+                .FromSqlInterpolated($"SELECT * FROM pos.cuentas_por_cobrar WHERE venta_id = {ventaId} FOR UPDATE")
+                .ToListAsync(cancellationToken);
+            cuenta = cuentasBloqueadas.SingleOrDefault();
+            if (cuenta is null) return await RechazarAsync("cuenta-credito-no-encontrada");
+            if (cuenta.Estado == "ANULADA" || cuenta.ClienteId != venta.ClienteId.Value ||
+                cuenta.MontoOriginal != venta.Total)
+                return await RechazarAsync("cuenta-credito-inconsistente");
+
+            pagosVenta = await db.PagosVenta.Where(p => p.VentaId == ventaId).ToListAsync(cancellationToken);
+            if (pagosVenta.Count > 0)
+                return await RechazarAsync("pago-inconsistente");
+
+            abonosActivos = await db.Abonos
+                .Where(a => a.CuentaPorCobrarId == cuenta.Id && a.Estado == "ACTIVO")
+                .OrderBy(a => a.Id)
+                .ToListAsync(cancellationToken);
+            var totalAbonado = abonosActivos.Sum(a => a.Monto);
+            var saldoEsperado = decimal.Round(cuenta.MontoOriginal - totalAbonado, 2, MidpointRounding.AwayFromZero);
+            if (abonosActivos.Any(a => a.Monto <= 0m) || totalAbonado > venta.Total ||
+                saldoEsperado != cuenta.SaldoPendiente ||
+                (cuenta.Estado == "PAGADA" && saldoEsperado != 0m) ||
+                (cuenta.Estado == "PENDIENTE" && saldoEsperado <= 0m))
+                return await RechazarAsync("cuenta-credito-inconsistente");
+
+            importeReembolsado = totalAbonado;
+            saldoCreditoAnulado = cuenta.SaldoPendiente;
+        }
+        else
+        {
+            return await RechazarAsync("modalidad-venta-invalida");
+        }
+
+        // Los productos se bloquean en orden de ID, igual que en el registro de ventas,
+        // evitando deadlocks y devolviendo exactamente las cantidades de la operación original.
+        var cantidadesPorProducto = detalles
+            .GroupBy(d => d.ProductoId)
+            .ToDictionary(g => g.Key, g => g.Sum(d => d.Cantidad));
+        var idsProductos = cantidadesPorProducto.Keys.OrderBy(id => id).ToArray();
+        var productosBloqueados = await db.Productos
+            .FromSqlInterpolated($"SELECT * FROM pos.productos WHERE id = ANY ({idsProductos}) ORDER BY id FOR UPDATE")
+            .ToListAsync(cancellationToken);
+        if (productosBloqueados.Count != idsProductos.Length)
+            return await RechazarAsync("producto-no-encontrado");
+
+        var productosPorId = productosBloqueados.ToDictionary(p => p.Id);
+        var stockAntes = productosBloqueados.ToDictionary(p => p.Id, p => p.Existencia);
+        var saldoPendienteAntes = cuenta?.SaldoPendiente;
+        var estadoCuentaAntes = cuenta?.Estado;
+        try
+        {
+            venta.Anular(motivo, usuarioActualId);
+
+            foreach (var (productoId, cantidad) in cantidadesPorProducto)
+            {
+                var producto = productosPorId[productoId];
+                producto.RegistrarEntrada(cantidad);
+                var motivoMovimiento = $"Anulación venta {venta.Numero}: {motivo}";
+                if (motivoMovimiento.Length > 255) motivoMovimiento = motivoMovimiento[..255];
+                db.MovimientosInventario.Add(new MovimientoInventario(
+                    productoId, "ENTRADA", cantidad, motivoMovimiento, "ANULACION", venta.Id, usuarioActualId));
+            }
+
+            var registrosReembolso = new List<object>();
+            if (venta.Modalidad == "CONTADO")
+            {
+                foreach (var pago in pagosVenta)
+                {
+                    db.Reembolsos.Add(new Reembolso(venta.Id, pago.Id, null,
+                        pago.Monto, pago.MetodoPago, motivo, usuarioActualId));
+                    registrosReembolso.Add(new { origen = "PAGO_VENTA", id = pago.Id, pago.Monto, metodo = pago.MetodoPago });
+                }
+            }
+            else
+            {
+                foreach (var abono in abonosActivos)
+                {
+                    abono.Anular();
+                    db.Reembolsos.Add(new Reembolso(venta.Id, null, abono.Id,
+                        abono.Monto, abono.MetodoPago, motivo, usuarioActualId));
+                    registrosReembolso.Add(new { origen = "ABONO", id = abono.Id, abono.Monto, metodo = abono.MetodoPago });
+                }
+                cuenta!.Anular();
+            }
+
+            var antes = JsonSerializer.Serialize(new
+            {
+                venta.Numero,
+                estado = "COMPLETADA",
+                venta.Modalidad,
+                venta.Total,
+                saldoPendiente = saldoPendienteAntes,
+                estadoCuenta = estadoCuentaAntes,
+                productos = cantidadesPorProducto.Select(x => new
+                {
+                    productoId = x.Key, cantidad = x.Value, existencia = stockAntes[x.Key]
+                })
+            });
+            var despues = JsonSerializer.Serialize(new
+            {
+                venta.Numero,
+                estado = venta.Estado,
+                venta.MotivoAnulacion,
+                venta.AnuladaPor,
+                venta.AnuladaAt,
+                importeReembolsado,
+                saldoCreditoAnulado,
+                confirmacionFisicaYFinanciera,
+                estadoCuenta = cuenta?.Estado,
+                reembolsos = registrosReembolso,
+                productos = cantidadesPorProducto.Select(x => new
+                {
+                    productoId = x.Key, cantidadReintegrada = x.Value,
+                    existencia = productosPorId[x.Key].Existencia
+                })
+            });
+            db.Auditoria.Add(new RegistroAuditoria(usuarioActualId, "VENTA_ANULADA", "VENTA",
+                venta.Id, despues, antes));
+
+            await db.SaveChangesAsync(cancellationToken);
+            await transaccion.CommitAsync(cancellationToken);
+            return new(true, "anulacion-registrada", importeReembolsado, cantidadesPorProducto.Count, saldoCreditoAnulado);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return await RechazarAsync("existencia-maxima");
+        }
+        catch (ArgumentException)
+        {
+            return await RechazarAsync("datos-invalidos");
+        }
+        catch (InvalidOperationException)
+        {
+            return await RechazarAsync("venta-no-anulable");
+        }
+    }
+
+    public async Task<IReadOnlyList<VentaResumen>> ListarVentasAsync(
+        long usuarioActualId, FiltroHistorialVentas filtro, CancellationToken cancellationToken = default)
+    {
+        if (filtro is null) filtro = new FiltroHistorialVentas();
+        if (filtro.Desde.HasValue && filtro.Hasta.HasValue && filtro.Hasta.Value < filtro.Desde.Value)
+            return [];
+
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
         var usuario = await db.Usuarios.Include(u => u.Rol)
             .SingleOrDefaultAsync(u => u.Id == usuarioActualId && u.Activo, cancellationToken);
-        if (usuario is null) return [];
-        var esAdministrador = usuario.Rol?.Nombre == NombresDeRol.Administrador;
+        if (usuario is null || usuario.Rol?.Nombre is not (NombresDeRol.Administrador or NombresDeRol.Cajero))
+            return [];
+        var esAdministrador = usuario.Rol.Nombre == NombresDeRol.Administrador;
 
-        var query = from venta in db.Ventas.AsNoTracking()
-                    join cajero in db.Usuarios.AsNoTracking() on venta.CajeroId equals cajero.Id
-                    where esAdministrador || venta.CajeroId == usuarioActualId
-                    select new
-                    {
-                        venta.Id, venta.Numero, venta.FechaHora, Cajero = cajero.Nombre,
-                        venta.Modalidad, venta.Estado, venta.Total,
-                        MetodoPago = venta.Modalidad == "CREDITO" ? "CRÉDITO" :
-                            db.PagosVenta.Where(p => p.VentaId == venta.Id)
-                                .Select(p => p.MetodoPago).FirstOrDefault() ?? "—",
-                        Cliente = db.Clientes.Where(c => c.Id == venta.ClienteId).Select(c => c.Nombre).FirstOrDefault()
-                    };
+        // Los filtros se aplican a la entidad Venta antes de proyectar. De esta forma,
+        // EF Core traduce las condiciones y subconsultas de filtro directamente a SQL.
+        var ventas = db.Ventas.AsNoTracking()
+            .Where(v => esAdministrador || v.CajeroId == usuarioActualId);
 
-        if (!string.IsNullOrWhiteSpace(busqueda))
+        if (filtro.Desde.HasValue)
         {
-            var termino = busqueda.Trim();
-            query = query.Where(v => EF.Functions.ILike(v.Numero, $"%{termino}%") ||
-                                     EF.Functions.ILike(v.Cajero, $"%{termino}%") ||
-                                     (v.Cliente != null && EF.Functions.ILike(v.Cliente, $"%{termino}%")));
+            var desdeUtc = ConvertirInicioDiaUtc(filtro.Desde.Value);
+            ventas = ventas.Where(v => v.FechaHora >= desdeUtc);
+        }
+        if (filtro.Hasta.HasValue && filtro.Hasta.Value < DateOnly.MaxValue)
+        {
+            // El límite superior es exclusivo para incluir todas las horas del último día.
+            var hastaExclusivoUtc = ConvertirInicioDiaUtc(filtro.Hasta.Value.AddDays(1));
+            ventas = ventas.Where(v => v.FechaHora < hastaExclusivoUtc);
+        }
+        if (!string.IsNullOrWhiteSpace(filtro.Numero))
+        {
+            var numero = filtro.Numero.Trim();
+            ventas = ventas.Where(v => EF.Functions.ILike(v.Numero, $"%{numero}%"));
+        }
+        if (!string.IsNullOrWhiteSpace(filtro.Cliente))
+        {
+            var cliente = filtro.Cliente.Trim();
+            ventas = ventas.Where(v => v.ClienteId.HasValue && db.Clientes.Any(c =>
+                c.Id == v.ClienteId.Value && EF.Functions.ILike(c.Nombre, $"%{cliente}%")));
+        }
+        if (!string.IsNullOrWhiteSpace(filtro.Cajero))
+        {
+            var cajero = filtro.Cajero.Trim();
+            ventas = ventas.Where(v => db.Usuarios.Any(u =>
+                u.Id == v.CajeroId && EF.Functions.ILike(u.Nombre, $"%{cajero}%")));
+        }
+        if (!string.IsNullOrWhiteSpace(filtro.Modalidad))
+        {
+            var modalidad = filtro.Modalidad.Trim().ToUpperInvariant();
+            if (modalidad is "CONTADO" or "CREDITO")
+                ventas = ventas.Where(v => v.Modalidad == modalidad);
+        }
+        if (!string.IsNullOrWhiteSpace(filtro.MetodoPago))
+        {
+            var metodo = filtro.MetodoPago.Trim().ToUpperInvariant();
+            if (metodo == "CREDITO")
+                ventas = ventas.Where(v => v.Modalidad == "CREDITO");
+            else if (metodo is "EFECTIVO" or "TARJETA" or "TRANSFERENCIA" or "OTRO")
+                ventas = ventas.Where(v => v.Modalidad == "CONTADO" &&
+                    db.PagosVenta.Any(p => p.VentaId == v.Id && p.MetodoPago == metodo));
         }
 
-        return await query.OrderByDescending(v => v.FechaHora).Take(100)
-            .Select(v => new VentaResumen(v.Id, v.Numero, v.FechaHora, v.Cajero,
-                v.Modalidad, v.Estado, v.Total, v.MetodoPago, v.Cliente))
+        var filas = await (from venta in ventas
+                           join cajero in db.Usuarios.AsNoTracking() on venta.CajeroId equals cajero.Id
+                           orderby venta.FechaHora descending, venta.Id descending
+                           select new
+                           {
+                               venta.Id,
+                               venta.Numero,
+                               venta.FechaHora,
+                               Cajero = cajero.Nombre,
+                               venta.Modalidad,
+                               venta.Estado,
+                               venta.Total,
+                               MetodoPago = venta.Modalidad == "CREDITO" ? "CRÉDITO" :
+                                   db.PagosVenta.Where(p => p.VentaId == venta.Id)
+                                       .OrderBy(p => p.Id).Select(p => p.MetodoPago).FirstOrDefault() ?? "—",
+                               Cliente = db.Clientes.Where(c => c.Id == venta.ClienteId)
+                                   .Select(c => c.Nombre).FirstOrDefault()
+                           })
+            .Take(500)
             .ToListAsync(cancellationToken);
+
+        return filas.Select(v => new VentaResumen(v.Id, v.Numero, v.FechaHora, v.Cajero,
+            v.Modalidad, v.Estado, v.Total, v.MetodoPago, v.Cliente)).ToList();
+    }
+
+    private static DateTime ConvertirInicioDiaUtc(DateOnly fecha)
+    {
+        var zona = ObtenerZonaHorariaNegocio();
+        var inicioLocal = DateTime.SpecifyKind(fecha.ToDateTime(TimeOnly.MinValue), DateTimeKind.Unspecified);
+        return TimeZoneInfo.ConvertTimeToUtc(inicioLocal, zona);
+    }
+
+    private static TimeZoneInfo ObtenerZonaHorariaNegocio()
+    {
+        try { return TimeZoneInfo.FindSystemTimeZoneById("America/Santo_Domingo"); }
+        catch (TimeZoneNotFoundException)
+        {
+            try { return TimeZoneInfo.FindSystemTimeZoneById("SA Western Standard Time"); }
+            catch (TimeZoneNotFoundException) { return TimeZoneInfo.Utc; }
+        }
+        catch (InvalidTimeZoneException) { return TimeZoneInfo.Utc; }
     }
 
     public async Task<ComprobanteVenta?> ObtenerComprobanteAsync(
@@ -263,6 +544,23 @@ public sealed class OperacionesService(IDbContextFactory<PosDbContext> contextFa
             ? await db.Clientes.AsNoTracking().Where(c => c.Id == venta.ClienteId.Value)
                 .Select(c => c.Nombre).SingleOrDefaultAsync(cancellationToken)
             : null;
+        var montoReembolsado = await db.Reembolsos
+            .Where(r => r.VentaId == venta.Id)
+            .Select(r => (decimal?)r.Monto)
+            .SumAsync(cancellationToken) ?? 0m;
+        decimal saldoCreditoAnulado = 0m;
+        if (venta.Estado == "ANULADA" && venta.Modalidad == "CREDITO")
+        {
+            var cuenta = await db.CuentasPorCobrar.AsNoTracking()
+                .SingleOrDefaultAsync(c => c.VentaId == venta.Id, cancellationToken);
+            var abonosReembolsados = await db.Reembolsos
+                .Where(r => r.VentaId == venta.Id && r.AbonoId != null)
+                .Select(r => (decimal?)r.Monto)
+                .SumAsync(cancellationToken) ?? 0m;
+            if (cuenta is not null)
+                saldoCreditoAnulado = Math.Max(0m, cuenta.MontoOriginal - abonosReembolsados);
+        }
+
         return new ComprobanteVenta(venta.Id, venta.Numero, venta.FechaHora, cajero,
             venta.Subtotal, venta.DescuentoTotal, venta.ImpuestoTotal, venta.Total,
             venta.Modalidad == "CREDITO" ? "CRÉDITO" : pago?.MetodoPago ?? "—",
@@ -270,7 +568,8 @@ public sealed class OperacionesService(IDbContextFactory<PosDbContext> contextFa
             venta.Detalles.OrderBy(d => d.Id).Select(d => new LineaComprobante(
                 d.ProductoId, d.Producto?.Sku ?? "", d.Producto?.Nombre ?? "Producto no disponible",
                 d.Cantidad, d.PrecioUnitario, d.ImporteLinea)).ToList(),
-            venta.Modalidad, clienteNombre);
+            venta.Modalidad, clienteNombre, venta.Estado, venta.MotivoAnulacion,
+            montoReembolsado, saldoCreditoAnulado);
     }
 
     public async Task<IReadOnlyList<ProductoInventario>> ListarInventarioAsync(
@@ -370,13 +669,18 @@ public sealed class OperacionesService(IDbContextFactory<PosDbContext> contextFa
         var movimiento = new MovimientoInventario(producto.Id, tipo, cantidad,
             motivoRegistrado, referenciaTipo, null, usuarioActualId);
         db.MovimientosInventario.Add(movimiento);
-        var datosAuditoria = JsonSerializer.Serialize(new
+        var datosAntes = JsonSerializer.Serialize(new
         {
-            producto.Id, producto.Sku, tipo, cantidad, existenciaAnterior,
-            existenciaNueva = producto.Existencia, motivo = motivoRegistrado
+            producto.Id, producto.Sku, existencia = existenciaAnterior
+        });
+        var datosDespues = JsonSerializer.Serialize(new
+        {
+            producto.Id, producto.Sku, tipo, cantidad,
+            existenciaAnterior, existenciaNueva = producto.Existencia,
+            motivo = motivoRegistrado, referenciaTipo
         });
         db.Auditoria.Add(new RegistroAuditoria(usuarioActualId, "INVENTARIO_MODIFICADO",
-            "PRODUCTO", producto.Id, datosAuditoria));
+            "PRODUCTO", producto.Id, datosDespues, datosAntes));
 
         await db.SaveChangesAsync(cancellationToken);
         await transaccion.CommitAsync(cancellationToken);

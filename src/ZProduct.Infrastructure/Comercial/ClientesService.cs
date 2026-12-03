@@ -75,10 +75,15 @@ public sealed class ClientesService(IDbContextFactory<PosDbContext> contextFacto
 
         Cliente? cliente;
         var esNuevo = !id.HasValue;
+        string? datosAntes = null;
         if (id.HasValue)
         {
             cliente = await db.Clientes.SingleOrDefaultAsync(c => c.Id == id.Value, cancellationToken);
             if (cliente is null) return new(false, "no-encontrado");
+            datosAntes = JsonSerializer.Serialize(new
+            {
+                cliente.Nombre, cliente.Telefono, cliente.Email, cliente.Direccion, cliente.LimiteCredito, cliente.Activo
+            });
             cliente.Actualizar(nombre, telefono, email, direccion, limiteCredito);
         }
         else
@@ -90,7 +95,8 @@ public sealed class ClientesService(IDbContextFactory<PosDbContext> contextFacto
         await db.SaveChangesAsync(cancellationToken);
         db.Auditoria.Add(new RegistroAuditoria(usuarioActualId,
             esNuevo ? "CLIENTE_CREADO" : "CLIENTE_ACTUALIZADO", "CLIENTE", cliente.Id,
-            JsonSerializer.Serialize(new { cliente.Nombre, cliente.Telefono, cliente.Email, cliente.LimiteCredito, cliente.Activo })));
+            JsonSerializer.Serialize(new { cliente.Nombre, cliente.Telefono, cliente.Email, cliente.LimiteCredito, cliente.Activo }),
+            datosAntes));
         await db.SaveChangesAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);
         return new(true, esNuevo ? "creado" : "actualizado");
@@ -106,9 +112,18 @@ public sealed class ClientesService(IDbContextFactory<PosDbContext> contextFacto
         if (usuario?.Rol?.Nombre != NombresDeRol.Administrador) return new(false, "solo-administrador");
         var cliente = await db.Clientes.SingleOrDefaultAsync(c => c.Id == id, cancellationToken);
         if (cliente is null) return new(false, "no-encontrado");
+        var datosAntes = JsonSerializer.Serialize(new
+        {
+            cliente.Nombre, cliente.LimiteCredito, cliente.Activo
+        });
         cliente.CambiarEstado(activo);
-        db.Auditoria.Add(new RegistroAuditoria(usuarioActualId, activo ? "CLIENTE_ACTIVADO" : "CLIENTE_DESACTIVADO",
-            "CLIENTE", cliente.Id, JsonSerializer.Serialize(new { cliente.Nombre, cliente.Activo })));
+        var datosDespues = JsonSerializer.Serialize(new
+        {
+            cliente.Nombre, cliente.LimiteCredito, cliente.Activo
+        });
+        db.Auditoria.Add(new RegistroAuditoria(usuarioActualId,
+            activo ? "CLIENTE_ACTIVADO" : "CLIENTE_DESACTIVADO",
+            "CLIENTE", cliente.Id, datosDespues, datosAntes));
         await db.SaveChangesAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);
         return new(true, activo ? "activado" : "desactivado");

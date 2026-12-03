@@ -1,8 +1,10 @@
+using System.Text.Json;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using ZProduct.Application.Usuarios;
 using ZProduct.Domain.Seguridad;
+using ZProduct.Domain.Auditoria;
 using ZProduct.Infrastructure.Persistencia;
 
 namespace ZProduct.Infrastructure.Usuarios;
@@ -12,9 +14,10 @@ public sealed class AdministracionUsuariosService(
     IPasswordHasher<Usuario> passwordHasher) : IAdministracionUsuariosService
 {
     public async Task<IReadOnlyList<UsuarioListado>> ListarUsuariosAsync(
-        string? busqueda, bool incluirInactivos, CancellationToken cancellationToken = default)
+        string? busqueda, bool incluirInactivos, long usuarioActualId, CancellationToken cancellationToken = default)
     {
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+        if (!await EsAdministradorAsync(db, usuarioActualId, cancellationToken)) return [];
         var query = db.Usuarios.AsNoTracking().Include(u => u.Rol).AsQueryable();
         if (!incluirInactivos) query = query.Where(u => u.Activo);
         if (!string.IsNullOrWhiteSpace(busqueda))
@@ -31,9 +34,11 @@ public sealed class AdministracionUsuariosService(
             .ToListAsync(cancellationToken);
     }
 
-    public async Task<IReadOnlyList<RolDisponible>> ObtenerRolesAsync(CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<RolDisponible>> ObtenerRolesAsync(
+        long usuarioActualId, CancellationToken cancellationToken = default)
     {
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+        if (!await EsAdministradorAsync(db, usuarioActualId, cancellationToken)) return [];
         return await db.Roles.AsNoTracking()
             .OrderBy(r => r.Id)
             .Select(r => new RolDisponible(r.Id, r.Nombre))
@@ -60,6 +65,11 @@ public sealed class AdministracionUsuariosService(
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         await db.Database.ExecuteSqlRawAsync(
             "LOCK TABLE pos.usuarios IN SHARE ROW EXCLUSIVE MODE;", cancellationToken);
+        if (!await EsAdministradorAsync(db, usuarioActualId, cancellationToken))
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            return new(false, "solo-administrador");
+        }
 
         var rol = await db.Roles.SingleOrDefaultAsync(r => r.Id == rolId, cancellationToken);
         if (rol is null)
@@ -69,6 +79,8 @@ public sealed class AdministracionUsuariosService(
         }
 
         Usuario usuario;
+        string? datosAntes = null;
+        bool passwordChanged = !string.IsNullOrEmpty(password);
         if (id.HasValue)
         {
             var usuarioExistente = await db.Usuarios.SingleOrDefaultAsync(
@@ -80,6 +92,10 @@ public sealed class AdministracionUsuariosService(
             }
 
             usuario = usuarioExistente;
+            datosAntes = JsonSerializer.Serialize(new
+            {
+                usuario.Nombre, usuario.Username, usuario.Email, usuario.RolId, usuario.Activo
+            });
 
             if (usuario.Id == usuarioActualId && usuario.RolId != rolId)
             {
@@ -115,6 +131,15 @@ public sealed class AdministracionUsuariosService(
         try
         {
             await db.SaveChangesAsync(cancellationToken);
+            var datosDespues = JsonSerializer.Serialize(new
+            {
+                usuario.Nombre, usuario.Username, usuario.Email, usuario.RolId, usuario.Activo,
+                passwordChanged
+            });
+            db.Auditoria.Add(new RegistroAuditoria(usuarioActualId,
+                id.HasValue ? "USUARIO_ACTUALIZADO" : "USUARIO_CREADO", "USUARIO", usuario.Id,
+                datosDespues, datosAntes));
+            await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return new(true, id.HasValue ? "actualizado" : "creado");
         }
@@ -140,6 +165,11 @@ public sealed class AdministracionUsuariosService(
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         await db.Database.ExecuteSqlRawAsync(
             "LOCK TABLE pos.usuarios IN SHARE ROW EXCLUSIVE MODE;", cancellationToken);
+        if (!await EsAdministradorAsync(db, usuarioActualId, cancellationToken))
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            return new(false, "solo-administrador");
+        }
 
         var usuario = await db.Usuarios.SingleOrDefaultAsync(u => u.Id == id, cancellationToken);
         if (usuario is null)
@@ -164,11 +194,28 @@ public sealed class AdministracionUsuariosService(
             }
         }
 
+        var datosAntes = JsonSerializer.Serialize(new
+        {
+            usuario.Nombre, usuario.Username, usuario.Email, usuario.RolId, usuario.Activo
+        });
         usuario.CambiarEstado(activo);
+        var datosDespues = JsonSerializer.Serialize(new
+        {
+            usuario.Nombre, usuario.Username, usuario.Email, usuario.RolId, usuario.Activo
+        });
+        db.Auditoria.Add(new RegistroAuditoria(usuarioActualId,
+            activo ? "USUARIO_ACTIVADO" : "USUARIO_DESACTIVADO", "USUARIO", usuario.Id,
+            datosDespues, datosAntes));
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new(true, activo ? "activado" : "desactivado");
     }
+
+    private static async Task<bool> EsAdministradorAsync(
+        PosDbContext db, long usuarioId, CancellationToken cancellationToken)
+        => usuarioId > 0 && await db.Usuarios.AsNoTracking().AnyAsync(
+            u => u.Id == usuarioId && u.Activo && u.Rol != null && u.Rol.Nombre == NombresDeRol.Administrador,
+            cancellationToken);
 
     private static bool EsViolacionUnica(DbUpdateException exception)
         => exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation };

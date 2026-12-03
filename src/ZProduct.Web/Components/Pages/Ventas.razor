@@ -21,6 +21,46 @@
     <div class="feedback-message @(esError ? "feedback-error" : "feedback-success")" role="status">@mensaje</div>
 }
 
+@if (ventaParaAnular is not null)
+{
+    <div class="anulacion-overlay" role="presentation">
+        <section class="anulacion-dialog" role="alertdialog" aria-modal="true" aria-labelledby="anulacion-titulo">
+            <div class="editor-heading">
+                <div>
+                    <p class="dashboard-eyebrow">OPERACIÓN IRREVERSIBLE</p>
+                    <h2 id="anulacion-titulo">Anular venta @ventaParaAnular.Numero</h2>
+                </div>
+                <button class="icon-close" aria-label="Cerrar" @onclick="CerrarDialogoAnulacion" disabled="@anulando">×</button>
+            </div>
+            <p class="anulacion-warning">
+                Se reintegrarán las cantidades originales al inventario; confirma solo si los artículos fueron recuperados
+                físicamente y están aptos para volver al stock. ZProduct registrará los importes cobrados como reembolsos
+                vinculados a cada pago o abono y cancelará el saldo de crédito que aún no se haya cobrado.
+                <strong>ZProduct no entrega efectivo ni ejecuta devoluciones bancarias o de tarjeta:</strong>
+                debes realizar la devolución real por fuera del sistema y después confirmarla aquí.
+                La venta y sus movimientos históricos no se eliminarán.
+            </p>
+            <div class="form-field">
+                <label for="motivo-anulacion">Motivo de la anulación <span aria-hidden="true">*</span></label>
+                <textarea id="motivo-anulacion" @bind="motivoAnulacion" maxlength="255" rows="4"
+                          placeholder="Describe por qué se anula esta venta..."></textarea>
+                <small class="field-hint">@(motivoAnulacion.Length)/255 caracteres. El motivo quedará registrado en el historial y la auditoría.</small>
+            </div>
+            <label class="anulacion-confirmacion">
+                <input type="checkbox" @bind="confirmacionDevolucion" disabled="@anulando" />
+                <span>Confirmo que los artículos fueron recuperados y son aptos para volver al inventario, y que realicé, cuando correspondía, la devolución del dinero fuera de ZProduct.</span>
+            </label>
+            <div class="form-actions">
+                <button class="btn-secondary" @onclick="CerrarDialogoAnulacion" disabled="@anulando">Volver</button>
+                <button class="btn-danger" @onclick="ConfirmarAnulacionAsync"
+                        disabled="@(anulando || string.IsNullOrWhiteSpace(motivoAnulacion) || !confirmacionDevolucion)">
+                    @(anulando ? "Procesando..." : "Confirmar anulación")
+                </button>
+            </div>
+        </section>
+    </div>
+}
+
 @if (comprobanteActual is not null)
 {
     <section class="receipt-panel">
@@ -191,13 +231,19 @@
         <div><p class="dashboard-eyebrow">REGISTROS RECIENTES</p><h2>Historial de ventas</h2></div>
         <button class="btn-secondary" @onclick="CargarHistorialAsync">Actualizar</button>
     </div>
-    <div class="catalog-toolbar">
-        <div class="search-box"><label for="buscar-venta">Buscar por número, cajero o cliente</label><input id="buscar-venta" @bind="busquedaVentas" @bind:event="oninput" placeholder="V-000001 o nombre del cliente..." /></div>
-        <button class="btn-secondary" @onclick="CargarHistorialAsync">Buscar</button>
+    <div class="sales-history-filters">
+        <div class="search-box"><label for="ventas-desde">Desde</label><InputDate id="ventas-desde" TValue="DateOnly?" @bind-Value="filtroDesde" /></div>
+        <div class="search-box"><label for="ventas-hasta">Hasta</label><InputDate id="ventas-hasta" TValue="DateOnly?" @bind-Value="filtroHasta" /></div>
+        <div class="search-box"><label for="ventas-numero">N.º de venta</label><input id="ventas-numero" @bind="filtroNumero" @bind:event="oninput" maxlength="30" placeholder="V-000001" /></div>
+        <div class="search-box"><label for="ventas-cliente">Cliente</label><input id="ventas-cliente" @bind="filtroCliente" @bind:event="oninput" maxlength="150" placeholder="Nombre del cliente" /></div>
+        <div class="search-box"><label for="ventas-cajero">Cajero</label><input id="ventas-cajero" @bind="filtroCajero" @bind:event="oninput" maxlength="150" placeholder="Nombre del cajero" /></div>
+        <div class="search-box"><label for="ventas-modalidad">Modalidad</label><select id="ventas-modalidad" @bind="filtroModalidad"><option value="">Todas</option><option value="CONTADO">Contado</option><option value="CREDITO">Crédito</option></select></div>
+        <div class="search-box"><label for="ventas-metodo">Método de pago</label><select id="ventas-metodo" @bind="filtroMetodoPago"><option value="">Todos</option><option value="EFECTIVO">Efectivo</option><option value="TARJETA">Tarjeta</option><option value="TRANSFERENCIA">Transferencia</option><option value="OTRO">Otro</option><option value="CREDITO">Crédito</option></select></div>
+        <div class="sales-history-filter-actions"><button class="btn-secondary" @onclick="CargarHistorialAsync">Aplicar filtros</button><button class="btn-text" @onclick="LimpiarFiltrosVentasAsync">Limpiar</button></div>
     </div>
     @if (historial.Count == 0)
     {
-        <div class="empty-panel">Todavía no hay ventas registradas para mostrar.</div>
+        <div class="empty-panel">No hay ventas que coincidan con los filtros seleccionados.</div>
     }
     else
     {
@@ -216,13 +262,19 @@
                             <td>@venta.MetodoPago</td>
                             <td class="price-cell">@venta.Total.ToString("N2")</td>
                             <td><span class="status-pill @(venta.Estado == "COMPLETADA" ? "status-active" : "status-inactive")">@venta.Estado</span></td>
-                            <td class="table-actions"><button class="table-action" @onclick="() => VerComprobanteAsync(venta.Id)">Ver</button></td>
+                            <td class="table-actions">
+                                <button class="table-action" @onclick="() => VerComprobanteAsync(venta.Id)">Ver</button>
+                                @if (esAdministrador && venta.Estado == "COMPLETADA")
+                                {
+                                    <button class="table-action action-danger" @onclick="() => AbrirDialogoAnulacion(venta)" title="Anular venta">Anular</button>
+                                }
+                            </td>
                         </tr>
                     }
                 </tbody>
             </table>
         </div>
-        <p class="table-footnote">Se muestran hasta 100 ventas recientes. Los cajeros solo consultan sus propias ventas.</p>
+        <p class="table-footnote">Se muestran hasta 500 ventas filtradas, ordenadas de más recientes a más antiguas. Los cajeros solo consultan sus propias ventas.</p>
     }
 </section>
 
@@ -236,11 +288,22 @@
     private DateOnly? fechaVencimiento;
     private ClienteVentaOpcion? ClienteSeleccionado => clientes.FirstOrDefault(c => c.Id == clienteSeleccionado);
     private string busquedaProducto = string.Empty;
-    private string busquedaVentas = string.Empty;
+    private DateOnly? filtroDesde;
+    private DateOnly? filtroHasta;
+    private string filtroNumero = string.Empty;
+    private string filtroCliente = string.Empty;
+    private string filtroCajero = string.Empty;
+    private string filtroModalidad = string.Empty;
+    private string filtroMetodoPago = string.Empty;
     private string metodoPago = "EFECTIVO";
     private decimal? montoRecibido;
     private string? referenciaPago;
     private long usuarioActualId;
+    private bool esAdministrador;
+    private VentaResumen? ventaParaAnular;
+    private string motivoAnulacion = string.Empty;
+    private bool anulando;
+    private bool confirmacionDevolucion;
     private bool cargando = true;
     private bool guardando;
     private bool esError;
@@ -260,6 +323,7 @@
     {
         var estado = await AuthenticationStateProvider.GetAuthenticationStateAsync();
         long.TryParse(estado.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, out usuarioActualId);
+        esAdministrador = estado.User.IsInRole(NombresDeRol.Administrador);
         await CargarClientesAsync();
         await CargarProductosAsync();
         await CargarHistorialAsync();
@@ -281,8 +345,29 @@
 
     private async Task CargarHistorialAsync()
     {
-        try { historial = (await Operaciones.ListarVentasAsync(usuarioActualId, busquedaVentas)).ToList(); }
+        LimpiarMensaje();
+        if (filtroDesde.HasValue && filtroHasta.HasValue && filtroHasta.Value < filtroDesde.Value)
+        {
+            MostrarMensaje("La fecha final no puede ser anterior a la fecha inicial.", true);
+            return;
+        }
+
+        try
+        {
+            var filtro = new FiltroHistorialVentas(
+                filtroDesde, filtroHasta, filtroNumero, filtroCliente, filtroCajero,
+                filtroModalidad, filtroMetodoPago);
+            historial = (await Operaciones.ListarVentasAsync(usuarioActualId, filtro)).ToList();
+        }
         catch { MostrarMensaje("No se pudo consultar el historial de ventas.", true); }
+    }
+
+    private async Task LimpiarFiltrosVentasAsync()
+    {
+        filtroDesde = null;
+        filtroHasta = null;
+        filtroNumero = filtroCliente = filtroCajero = filtroModalidad = filtroMetodoPago = string.Empty;
+        await CargarHistorialAsync();
     }
 
     private decimal CantidadEnCarrito(long productoId)
@@ -356,6 +441,78 @@
         finally { guardando = false; }
     }
 
+    private void AbrirDialogoAnulacion(VentaResumen venta)
+    {
+        if (!esAdministrador || venta.Estado != "COMPLETADA") return;
+        ventaParaAnular = venta;
+        motivoAnulacion = string.Empty;
+        confirmacionDevolucion = false;
+        LimpiarMensaje();
+    }
+
+    private void CerrarDialogoAnulacion()
+    {
+        if (anulando) return;
+        ventaParaAnular = null;
+        motivoAnulacion = string.Empty;
+        confirmacionDevolucion = false;
+    }
+
+    private async Task ConfirmarAnulacionAsync()
+    {
+        if (!esAdministrador || ventaParaAnular is null || string.IsNullOrWhiteSpace(motivoAnulacion) || !confirmacionDevolucion) return;
+        if (motivoAnulacion.Trim().Length > 255)
+        {
+            MostrarMensaje("El motivo no puede superar 255 caracteres.", true);
+            return;
+        }
+
+        anulando = true;
+        var venta = ventaParaAnular;
+        try
+        {
+            var resultado = await Operaciones.AnularVentaAsync(
+                venta.Id, motivoAnulacion.Trim(), usuarioActualId, confirmacionDevolucion);
+            if (!resultado.Exitoso)
+            {
+                MostrarMensaje(resultado.Codigo switch
+                {
+                    "solo-administrador" => "Solo un administrador puede anular ventas.",
+                    "datos-invalidos" => "El motivo y la confirmación física/financiera son obligatorios.",
+                    "venta-no-encontrada" => "La venta ya no existe.",
+                    "venta-ya-anulada" => "Esta venta ya fue anulada o no está completada.",
+                    "reembolso-existente" => "Se encontraron reembolsos previos. La operación se bloqueó para evitar una devolución duplicada.",
+                    "pago-inconsistente" => "Los pagos registrados no coinciden con el total de la venta. No se realizó ningún cambio.",
+                    "cuenta-credito-no-encontrada" => "No se encontró la cuenta por cobrar de esta venta. No se realizó ningún cambio.",
+                    "cuenta-credito-inconsistente" => "El saldo o los abonos de la cuenta no coinciden. No se realizó ningún cambio.",
+                    "producto-no-encontrado" => "No se encontró uno de los productos originales. No se realizó ningún cambio.",
+                    "existencia-maxima" => "La devolución supera la capacidad máxima de existencia de un producto. No se realizó ningún cambio.",
+                    "venta-no-anulable" => "La venta no puede anularse por su estado actual.",
+                    _ => "No se pudo anular la venta. No se realizó ningún cambio."
+                }, true);
+                return;
+            }
+
+            ventaParaAnular = null;
+            motivoAnulacion = string.Empty;
+            confirmacionDevolucion = false;
+            var reembolsoTexto = resultado.MontoReembolsado > 0m
+                ? $"Reembolso externo confirmado y asentado: RD${resultado.MontoReembolsado:N2}."
+                : "No había cobros recibidos que devolver.";
+            var saldoTexto = resultado.SaldoCreditoAnulado > 0m
+                ? $"Saldo de crédito no cobrado cancelado: RD${resultado.SaldoCreditoAnulado:N2}."
+                : string.Empty;
+            MostrarMensaje($"Venta {venta.Numero} anulada. {reembolsoTexto} {saldoTexto} Inventario actualizado para {resultado.ProductosReintegrados} producto(s).");
+            await CargarProductosAsync();
+            await CargarHistorialAsync();
+        }
+        catch
+        {
+            MostrarMensaje("Ocurrió un error al anular la venta. Verifica el historial antes de repetir la operación.", true);
+        }
+        finally { anulando = false; }
+    }
+
     private async Task VerComprobanteAsync(long id)
     {
         try
@@ -366,7 +523,7 @@
         catch { MostrarMensaje("No se pudo cargar el comprobante.", true); }
     }
 
-    private async Task ImprimirComprobanteAsync() => await JS.InvokeVoidAsync("window.print");
+    private async Task ImprimirComprobanteAsync() => await JS.InvokeVoidAsync("zproductPrint.receipt");
     private void CerrarComprobante() => comprobanteActual = null;
     private void MostrarMensaje(string texto, bool error = false) { mensaje = texto; esError = error; }
     private void LimpiarMensaje() { mensaje = null; esError = false; }

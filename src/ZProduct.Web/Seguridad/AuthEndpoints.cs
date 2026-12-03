@@ -81,10 +81,23 @@ public static class AuthEndpoints
         return Results.Redirect("/");
     }
 
-    private static async Task<IResult> LogoutAsync(HttpContext context, IAntiforgery antiforgery)
+    private static async Task<IResult> LogoutAsync(
+        HttpContext context, IAntiforgery antiforgery, IAutenticacionService autenticacion)
     {
         if (!await ValidarAntiforgeryAsync(context, antiforgery))
             return Results.BadRequest("Solicitud no válida. Recarga la página e inténtalo de nuevo.");
+
+        if (long.TryParse(context.User.FindFirstValue(ClaimTypes.NameIdentifier), out var usuarioId))
+        {
+            try
+            {
+                await autenticacion.RegistrarCierreSesionAsync(usuarioId, context.RequestAborted);
+            }
+            catch
+            {
+                // El fallo de auditoría no debe impedir cerrar una sesión ya autorizada para finalizar.
+            }
+        }
 
         await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
         return Results.Redirect("/login");

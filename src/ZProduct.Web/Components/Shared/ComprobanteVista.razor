@@ -3,6 +3,26 @@
 <div class="receipt-print-area">
     <div class="receipt-brand">ZProduct</div>
     <p class="receipt-caption">COMPROBANTE DE VENTA</p>
+    @if (Comprobante.Estado == "ANULADA")
+    {
+        <div class="receipt-cancelled-banner">
+            <strong>VENTA ANULADA</strong>
+            <span>@Comprobante.MotivoAnulacion</span>
+            @if (Comprobante.MontoReembolsado > 0m)
+            {
+                <span>Reembolso asentado en el sistema: RD$@Comprobante.MontoReembolsado.ToString("N2")</span>
+            }
+            else
+            {
+                <span>No había importes cobrados que reembolsar.</span>
+            }
+            @if (Comprobante.SaldoCreditoAnulado > 0m)
+            {
+                <span>Saldo de crédito no cobrado cancelado: RD$@Comprobante.SaldoCreditoAnulado.ToString("N2")</span>
+            }
+            <small>Este comprobante registra la anulación; no acredita por sí solo una transferencia ni una entrega física de efectivo.</small>
+        </div>
+    }
     <div class="receipt-meta">
         <div><span>Número</span><strong>@Comprobante.Numero</strong></div>
         <div><span>Fecha</span><strong>@Comprobante.FechaHora.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</strong></div>

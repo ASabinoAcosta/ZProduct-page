@@ -1,6 +1,6 @@
 @page "/reportes"
 @attribute [Authorize(Roles = "Administrador")]
-@inject IReportesService Reportes
+@inject IReportesService ServicioReportes
 @inject AuthenticationStateProvider AuthenticationStateProvider
 @inject IJSRuntime JS
 
@@ -328,9 +328,9 @@ else if (reporteActivo == "PRODUCTOS" && resumenProductos is not null)
 
         try
         {
-            cajeros = (await Reportes.ListarCajerosAsync(usuarioActualId)).ToList();
-            productosOpciones = (await Reportes.ListarProductosAsync(usuarioActualId)).ToList();
-            categorias = (await Reportes.ListarCategoriasAsync(usuarioActualId)).ToList();
+            cajeros = (await ServicioReportes.ListarCajerosAsync(usuarioActualId)).ToList();
+            productosOpciones = (await ServicioReportes.ListarProductosAsync(usuarioActualId)).ToList();
+            categorias = (await ServicioReportes.ListarCategoriasAsync(usuarioActualId)).ToList();
             await CargarReporteActivoAsync();
         }
         catch (UnauthorizedAccessException)
@@ -372,19 +372,19 @@ else if (reporteActivo == "PRODUCTOS" && resumenProductos is not null)
             switch (reporteActivo)
             {
                 case "VENTAS":
-                    resumenVentas = await Reportes.ObtenerVentasAsync(usuarioActualId,
+                    resumenVentas = await ServicioReportes.ObtenerVentasAsync(usuarioActualId,
                         new FiltroReporteVentas(fechaDesde, fechaHasta, cajeroSeleccionado, productoSeleccionado, modalidadSeleccionada));
                     break;
                 case "INVENTARIO":
-                    resumenInventario = await Reportes.ObtenerInventarioAsync(usuarioActualId,
+                    resumenInventario = await ServicioReportes.ObtenerInventarioAsync(usuarioActualId,
                         new FiltroReporteInventario(fechaDesde, fechaHasta, productoSeleccionado));
                     break;
                 case "CUENTAS":
-                    resumenCuentas = await Reportes.ObtenerCuentasPorCobrarAsync(usuarioActualId,
+                    resumenCuentas = await ServicioReportes.ObtenerCuentasPorCobrarAsync(usuarioActualId,
                         new FiltroReporteCuentas(estadoCuenta, busquedaCuenta));
                     break;
                 case "PRODUCTOS":
-                    resumenProductos = await Reportes.ObtenerProductosAsync(usuarioActualId,
+                    resumenProductos = await ServicioReportes.ObtenerProductosAsync(usuarioActualId,
                         new FiltroReporteProductos(busquedaProducto, categoriaSeleccionada, estadoProducto));
                     break;
             }
@@ -402,7 +402,24 @@ else if (reporteActivo == "PRODUCTOS" && resumenProductos is not null)
 
     private async Task ImprimirAsync()
     {
-        try { await JS.InvokeVoidAsync("window.print"); }
+        if (cargando) return;
+
+        var reporteDisponible = reporteActivo switch
+        {
+            "VENTAS" => resumenVentas is not null,
+            "INVENTARIO" => resumenInventario is not null,
+            "CUENTAS" => resumenCuentas is not null,
+            "PRODUCTOS" => resumenProductos is not null,
+            _ => false
+        };
+
+        if (!reporteDisponible)
+        {
+            mensaje = "No hay un reporte cargado para imprimir. Aplica los filtros nuevamente e inténtalo de nuevo.";
+            return;
+        }
+
+        try { await JS.InvokeVoidAsync("zproductPrint.report"); }
         catch { mensaje = "No se pudo abrir la impresión del navegador."; }
     }
 

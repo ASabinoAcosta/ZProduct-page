@@ -49,10 +49,15 @@ public sealed class ProveedoresService(IDbContextFactory<PosDbContext> contextFa
 
         Proveedor? proveedor;
         var esNuevo = !id.HasValue;
+        string? datosAntes = null;
         if (id.HasValue)
         {
             proveedor = await db.Proveedores.SingleOrDefaultAsync(p => p.Id == id.Value, cancellationToken);
             if (proveedor is null) return new(false, "no-encontrado");
+            datosAntes = JsonSerializer.Serialize(new
+            {
+                proveedor.Nombre, proveedor.Contacto, proveedor.Telefono, proveedor.Email, proveedor.Activo
+            });
             proveedor.Actualizar(nombre, contacto, telefono, email);
         }
         else
@@ -64,7 +69,8 @@ public sealed class ProveedoresService(IDbContextFactory<PosDbContext> contextFa
         await db.SaveChangesAsync(cancellationToken);
         db.Auditoria.Add(new RegistroAuditoria(usuarioActualId,
             esNuevo ? "PROVEEDOR_CREADO" : "PROVEEDOR_ACTUALIZADO", "PROVEEDOR", proveedor.Id,
-            JsonSerializer.Serialize(new { proveedor.Nombre, proveedor.Contacto, proveedor.Telefono, proveedor.Email, proveedor.Activo })));
+            JsonSerializer.Serialize(new { proveedor.Nombre, proveedor.Contacto, proveedor.Telefono, proveedor.Email, proveedor.Activo }),
+            datosAntes));
         await db.SaveChangesAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);
         return new(true, esNuevo ? "creado" : "actualizado");
@@ -80,9 +86,18 @@ public sealed class ProveedoresService(IDbContextFactory<PosDbContext> contextFa
         if (usuario?.Rol?.Nombre != NombresDeRol.Administrador) return new(false, "solo-administrador");
         var proveedor = await db.Proveedores.SingleOrDefaultAsync(p => p.Id == id, cancellationToken);
         if (proveedor is null) return new(false, "no-encontrado");
+        var datosAntes = JsonSerializer.Serialize(new
+        {
+            proveedor.Nombre, proveedor.Contacto, proveedor.Telefono, proveedor.Email, proveedor.Activo
+        });
         proveedor.CambiarEstado(activo);
-        db.Auditoria.Add(new RegistroAuditoria(usuarioActualId, activo ? "PROVEEDOR_ACTIVADO" : "PROVEEDOR_DESACTIVADO",
-            "PROVEEDOR", proveedor.Id, JsonSerializer.Serialize(new { proveedor.Nombre, proveedor.Activo })));
+        var datosDespues = JsonSerializer.Serialize(new
+        {
+            proveedor.Nombre, proveedor.Contacto, proveedor.Telefono, proveedor.Email, proveedor.Activo
+        });
+        db.Auditoria.Add(new RegistroAuditoria(usuarioActualId,
+            activo ? "PROVEEDOR_ACTIVADO" : "PROVEEDOR_DESACTIVADO",
+            "PROVEEDOR", proveedor.Id, datosDespues, datosAntes));
         await db.SaveChangesAsync(cancellationToken);
         await tx.CommitAsync(cancellationToken);
         return new(true, activo ? "activado" : "desactivado");

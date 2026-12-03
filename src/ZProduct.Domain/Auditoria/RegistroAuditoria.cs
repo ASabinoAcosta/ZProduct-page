@@ -18,13 +18,15 @@ public class RegistroAuditoria
 
     private RegistroAuditoria() { }
 
-    public RegistroAuditoria(long usuarioId, string accion, string entidad, long? entidadId, string? datosDespuesJson)
+    public RegistroAuditoria(long usuarioId, string accion, string entidad, long? entidadId,
+        string? datosDespuesJson, string? datosAntesJson = null)
     {
         if (usuarioId <= 0) throw new ArgumentOutOfRangeException(nameof(usuarioId));
         Accion = Limitar(accion, 50, nameof(accion));
         Entidad = Limitar(entidad, 50, nameof(entidad));
         UsuarioId = usuarioId;
         EntidadId = entidadId;
+        DatosAntes = string.IsNullOrWhiteSpace(datosAntesJson) ? null : JsonDocument.Parse(datosAntesJson);
         DatosDespues = string.IsNullOrWhiteSpace(datosDespuesJson) ? null : JsonDocument.Parse(datosDespuesJson);
         Fecha = DateTime.UtcNow;
     }

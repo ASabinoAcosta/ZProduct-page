@@ -372,12 +372,16 @@ a { color: inherit; }
 .receipt-legal-note { margin: 4px 0 0; color: #988a7d; text-align: center; font: .56rem system-ui,sans-serif; }
 @media (max-width: 1050px) { .sales-grid { grid-template-columns: 1fr; } .pos-product-list { max-height: 360px; } }
 @media (max-width: 680px) { .sales-products-panel, .sales-cart-panel, .inventory-section { padding: 14px; } .inventory-summary-grid { grid-template-columns: 1fr; } .payment-fields { grid-template-columns: 1fr; } .receipt-panel { padding: 14px; } .receipt-actions { align-items: flex-start; flex-direction: column; } .receipt-button-group { width: 100%; flex-wrap: wrap; } .receipt-print-area { padding: 18px; } }
+/* La impresión exclusiva del comprobante solo se activa desde el flujo de ventas.
+   No debe ocultar el resto de páginas (en especial los reportes). */
 @media print {
     @page { margin: 12mm; }
-    body * { visibility: hidden !important; }
-    .receipt-print-area, .receipt-print-area * { visibility: visible !important; }
-    .receipt-print-area { position: absolute; left: 0; top: 0; width: 100%; max-width: 150mm; margin: 0; padding: 0; border-radius: 0; background: #fff !important; color: #000 !important; print-color-adjust: exact; }
-    .receipt-actions, .receipt-button-group { display: none !important; }
+    body.printing-receipt * { visibility: hidden !important; }
+    body.printing-receipt .receipt-print-area,
+    body.printing-receipt .receipt-print-area * { visibility: visible !important; }
+    body.printing-receipt .receipt-print-area { position: absolute; left: 0; top: 0; width: 100%; max-width: 150mm; margin: 0; padding: 0; border-radius: 0; background: #fff !important; color: #000 !important; print-color-adjust: exact; }
+    body.printing-receipt .receipt-actions,
+    body.printing-receipt .receipt-button-group { display: none !important; }
 }
 
 
@@ -502,8 +506,106 @@ a { color: inherit; }
     .data-table { min-width: 0 !important; font-size: 9pt !important; }
     .data-table th, .data-table td { padding: 5px 6px !important; }
     .status-pill { border: 1px solid #777 !important; color: #222 !important; background: #fff !important; }
-    .report-print-area { break-inside: auto; }
+    /* Solo se imprime el contenido cargado del reporte; el resto de la página
+       permanece visible por defecto y los controles se ocultan arriba. */
+    .report-print-area,
+    .report-print-area * { visibility: visible !important; }
+    .report-print-area { display: block !important; width: 100% !important; break-inside: auto; }
     .report-card { break-inside: avoid; }
 }
 
 .report-explainer { margin: 8px 2px 0; color: #b4a99d; font: .72rem/1.5 system-ui, sans-serif; }
+
+/* Cierre MVP: trazabilidad de operaciones */
+.audit-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin-bottom: 20px; padding: 15px; border: 1px solid var(--color-borde); border-radius: 10px; background: rgba(41,39,37,.55); }
+.audit-filters .search-box { min-width: 175px; flex: 1 1 190px; }
+.audit-filters label { display: block; margin-bottom: 6px; color: #c3b9af; font: 600 .7rem system-ui, sans-serif; }
+.audit-filters input, .audit-filters select { width: 100%; min-height: 40px; padding: 9px 11px; border: 1px solid rgba(182,161,141,.32); border-radius: 7px; outline: none; background: #211f1d; color: var(--color-marfil); font: .82rem system-ui, sans-serif; }
+.audit-filters input:focus, .audit-filters select:focus { border-color: var(--color-taupe); box-shadow: 0 0 0 3px rgba(182,161,141,.13); }
+.audit-summary, .audit-pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 12px; color: #b4a99d; font: .72rem system-ui, sans-serif; }
+.audit-summary strong { color: var(--color-marfil); font-size: .9rem; }
+.audit-table { min-width: 900px; }
+.audit-table td { vertical-align: top; }
+.audit-action { display: inline-block; padding: 4px 7px; border: 1px solid rgba(182,161,141,.25); border-radius: 5px; color: #e0cdb9; background: rgba(182,161,141,.08); font: 650 .65rem/1.3 system-ui, sans-serif; overflow-wrap: anywhere; }
+.audit-details { min-width: 115px; }
+.audit-details summary { color: #d8c0a8; cursor: pointer; font: 650 .72rem system-ui, sans-serif; }
+.audit-json-grid { display: grid; grid-template-columns: repeat(2, minmax(220px, 1fr)); gap: 10px; min-width: min(620px, 75vw); padding-top: 10px; }
+.audit-json-grid strong { color: #c9b8a6; font: 650 .68rem system-ui, sans-serif; }
+.audit-json-grid pre { max-height: 220px; overflow: auto; margin: 5px 0 0; padding: 9px; border: 1px solid var(--color-borde); border-radius: 6px; background: #1d1b19; color: #ded5ca; white-space: pre-wrap; overflow-wrap: anywhere; font: .65rem/1.45 Consolas, monospace; }
+.audit-pagination { margin-top: 14px; }
+@media (max-width: 650px) { .audit-json-grid { grid-template-columns: 1fr; min-width: 260px; } }
+@media print { .audit-filters, .audit-pagination { display: none !important; } }
+
+
+/* Historial de ventas: filtros RF-14 */
+.sales-history-filters {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 12px;
+    align-items: end;
+    margin: 16px 0 20px;
+    padding: 16px;
+    border: 1px solid rgba(182, 161, 141, .22);
+    border-radius: 14px;
+    background: rgba(255, 255, 255, .035);
+}
+.sales-history-filters .search-box { min-width: 0; }
+.sales-history-filters input,
+.sales-history-filters select { width: 100%; min-width: 0; }
+.sales-history-filter-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+@media (max-width: 640px) {
+    .sales-history-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .sales-history-filter-actions { grid-column: 1 / -1; }
+}
+
+
+/* Diálogo de anulación total de venta */
+.anulacion-overlay {
+    position: fixed; inset: 0; z-index: 1200; display: grid; place-items: center;
+    padding: 20px; background: rgba(8, 7, 6, .78); backdrop-filter: blur(5px);
+}
+.anulacion-dialog {
+    width: min(100%, 590px); max-height: min(90vh, 760px); overflow-y: auto;
+    padding: 25px; border: 1px solid rgba(182,161,141,.4); border-radius: 12px;
+    background: #292725; box-shadow: 0 24px 80px rgba(0,0,0,.45);
+}
+.anulacion-dialog h2 { margin: 0; color: var(--color-marfil); font: 400 1.7rem "FuenteSara", Georgia, serif; }
+.anulacion-warning {
+    margin: 0 0 18px; padding: 12px 14px; border-left: 2px solid #c18a7d;
+    background: rgba(173,91,78,.1); color: #d7c3bb; font: .74rem/1.6 system-ui,sans-serif;
+}
+.anulacion-dialog .form-field textarea {
+    width: 100%; min-height: 105px; padding: 10px 12px; border: 1px solid rgba(182,161,141,.32);
+    border-radius: 7px; outline: none; background: #211f1d; color: var(--color-marfil);
+    font: .82rem/1.5 system-ui,sans-serif; resize: vertical;
+}
+.anulacion-dialog .form-field textarea:focus { border-color: var(--color-taupe); box-shadow: 0 0 0 3px rgba(182,161,141,.13); }
+.anulacion-dialog .form-field label { color: #d4c9bd; font: 650 .72rem system-ui,sans-serif; }
+.btn-danger {
+    min-height: 40px; padding: 9px 15px; border: 1px solid rgba(190,111,96,.55); border-radius: 7px;
+    background: #8b4e45; color: #fff4ef; cursor: pointer; font: 650 .75rem system-ui,sans-serif;
+}
+.btn-danger:hover { background: #a65e52; }
+.btn-danger:disabled { opacity: .55; cursor: wait; }
+.receipt-cancelled-banner {
+    margin: 0 0 15px; padding: 8px 10px; border: 1px solid #b86d5f; border-radius: 5px;
+    background: #f5e7e2; color: #8a352b; text-align: center; font: 800 .7rem system-ui,sans-serif;
+    letter-spacing: .04em; overflow-wrap: anywhere;
+}
+
+
+/* Confirmación explícita de que el reembolso externo fue gestionado. */
+.anulacion-confirmacion {
+    display: flex;
+    align-items: flex-start;
+    gap: .65rem;
+    margin: 1rem 0;
+    padding: .85rem 1rem;
+    border: 1px solid var(--border-color, #d8d0c5);
+    border-radius: 10px;
+    background: rgba(182, 161, 141, .10);
+    font-size: .9rem;
+    line-height: 1.45;
+}
+.anulacion-confirmacion input { flex: 0 0 auto; margin-top: .2rem; }
+.receipt-cancelled-banner small { display: block; margin-top: .35rem; opacity: .85; }

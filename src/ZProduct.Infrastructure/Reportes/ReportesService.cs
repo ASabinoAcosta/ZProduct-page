@@ -87,11 +87,14 @@ public sealed class ReportesService(IDbContextFactory<PosDbContext> contextFacto
                 grupo.Key.CajeroId, grupo.Key.Nombre, grupo.Count(), grupo.Sum(v => v.Total)))
             .ToListAsync(cancellationToken);
 
+        // Ordenar por la agregación antes de proyectar al record evita que EF Core
+        // intente traducir el acceso posterior a la propiedad Importe del DTO.
+        // Tanto el agrupamiento como el ordenamiento permanecen en PostgreSQL.
         var porModalidad = await ventas
             .GroupBy(v => v.Modalidad)
+            .OrderByDescending(grupo => grupo.Sum(v => v.Total))
             .Select(grupo => new ReporteVentasPorModalidad(
                 grupo.Key, grupo.Count(), grupo.Sum(v => v.Total)))
-            .OrderByDescending(x => x.Importe)
             .ToListAsync(cancellationToken);
 
         var detalleQuery =

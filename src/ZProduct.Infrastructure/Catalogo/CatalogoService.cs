@@ -1,7 +1,10 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using ZProduct.Application.Catalogo;
 using ZProduct.Domain.Catalogo;
+using ZProduct.Domain.Auditoria;
+using ZProduct.Domain.Seguridad;
 using ZProduct.Infrastructure.Persistencia;
 
 namespace ZProduct.Infrastructure.Catalogo;
@@ -46,7 +49,8 @@ public sealed class CatalogoService(IDbContextFactory<PosDbContext> contextFacto
     }
 
     public async Task<ResultadoCatalogo> GuardarCategoriaAsync(
-        long? id, string nombre, string? descripcion, CancellationToken cancellationToken = default)
+        long? id, string nombre, string? descripcion, long usuarioActualId,
+        CancellationToken cancellationToken = default)
     {
         nombre = nombre?.Trim() ?? string.Empty;
         descripcion = string.IsNullOrWhiteSpace(descripcion) ? null : descripcion.Trim();
@@ -54,13 +58,20 @@ public sealed class CatalogoService(IDbContextFactory<PosDbContext> contextFacto
             return new(false, "datos-invalidos");
 
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
+        if (!await EsAdministradorAsync(db, usuarioActualId, cancellationToken))
+            return new(false, "solo-administrador");
+
         Categoria? categoria;
+        var esNueva = !id.HasValue;
+        string? antes = null;
         try
         {
             if (id.HasValue)
             {
                 categoria = await db.Categorias.SingleOrDefaultAsync(c => c.Id == id.Value, cancellationToken);
                 if (categoria is null) return new(false, "no-encontrada");
+                antes = JsonSerializer.Serialize(new { categoria.Nombre, categoria.Descripcion, categoria.Activo });
                 categoria.Actualizar(nombre, descripcion);
             }
             else
@@ -70,30 +81,45 @@ public sealed class CatalogoService(IDbContextFactory<PosDbContext> contextFacto
             }
 
             await db.SaveChangesAsync(cancellationToken);
-            return new(true, id.HasValue ? "actualizada" : "creada");
+            var despues = JsonSerializer.Serialize(new { categoria.Nombre, categoria.Descripcion, categoria.Activo });
+            db.Auditoria.Add(new RegistroAuditoria(usuarioActualId,
+                esNueva ? "CATEGORIA_CREADA" : "CATEGORIA_ACTUALIZADA", "CATEGORIA", categoria.Id, despues, antes));
+            await db.SaveChangesAsync(cancellationToken);
+            await tx.CommitAsync(cancellationToken);
+            return new(true, esNueva ? "creada" : "actualizada");
         }
         catch (DbUpdateException ex) when (EsViolacionUnica(ex))
         {
+            await tx.RollbackAsync(cancellationToken);
             return new(false, "nombre-duplicado");
         }
         catch (ArgumentException)
         {
+            await tx.RollbackAsync(cancellationToken);
             return new(false, "datos-invalidos");
         }
     }
 
     public async Task<ResultadoCatalogo> CambiarEstadoCategoriaAsync(
-        long id, bool activo, CancellationToken cancellationToken = default)
+        long id, bool activo, long usuarioActualId, CancellationToken cancellationToken = default)
     {
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
+        if (!await EsAdministradorAsync(db, usuarioActualId, cancellationToken))
+            return new(false, "solo-administrador");
+
         var categoria = await db.Categorias.SingleOrDefaultAsync(c => c.Id == id, cancellationToken);
         if (categoria is null) return new(false, "no-encontrada");
-
         if (!activo && await db.Productos.AnyAsync(p => p.CategoriaId == id && p.Activo, cancellationToken))
             return new(false, "categoria-con-productos-activos");
 
+        var antes = JsonSerializer.Serialize(new { categoria.Nombre, categoria.Descripcion, categoria.Activo });
         categoria.CambiarEstado(activo);
+        var despues = JsonSerializer.Serialize(new { categoria.Nombre, categoria.Descripcion, categoria.Activo });
+        db.Auditoria.Add(new RegistroAuditoria(usuarioActualId,
+            activo ? "CATEGORIA_ACTIVADA" : "CATEGORIA_DESACTIVADA", "CATEGORIA", categoria.Id, despues, antes));
         await db.SaveChangesAsync(cancellationToken);
+        await tx.CommitAsync(cancellationToken);
         return new(true, activo ? "reactivada" : "desactivada");
     }
 
@@ -122,7 +148,8 @@ public sealed class CatalogoService(IDbContextFactory<PosDbContext> contextFacto
 
     public async Task<ResultadoCatalogo> GuardarProductoAsync(
         long? id, string sku, string nombre, string? descripcion, long categoriaId,
-        decimal costo, decimal precio, decimal stockMinimo, CancellationToken cancellationToken = default)
+        decimal costo, decimal precio, decimal stockMinimo, long usuarioActualId,
+        CancellationToken cancellationToken = default)
     {
         sku = sku?.Trim() ?? string.Empty;
         nombre = nombre?.Trim() ?? string.Empty;
@@ -136,53 +163,93 @@ public sealed class CatalogoService(IDbContextFactory<PosDbContext> contextFacto
             return new(false, "datos-invalidos");
 
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
+        if (!await EsAdministradorAsync(db, usuarioActualId, cancellationToken))
+            return new(false, "solo-administrador");
+
         var categoria = await db.Categorias.SingleOrDefaultAsync(c => c.Id == categoriaId, cancellationToken);
         if (categoria is null) return new(false, "categoria-no-encontrada");
-        if (!categoria.Activo && !id.HasValue)
-            return new(false, "categoria-inactiva");
+        if (!categoria.Activo && !id.HasValue) return new(false, "categoria-inactiva");
 
         try
         {
+            Producto producto;
+            var esNuevo = !id.HasValue;
+            string? antes = null;
             if (id.HasValue)
             {
-                var producto = await db.Productos.SingleOrDefaultAsync(p => p.Id == id.Value, cancellationToken);
-                if (producto is null) return new(false, "no-encontrado");
-                if (!categoria.Activo && producto.CategoriaId != categoriaId)
+                var existente = await db.Productos.SingleOrDefaultAsync(p => p.Id == id.Value, cancellationToken);
+                if (existente is null) return new(false, "no-encontrado");
+                if (!categoria.Activo && existente.CategoriaId != categoriaId)
                     return new(false, "categoria-inactiva");
 
+                producto = existente;
+                antes = JsonSerializer.Serialize(new
+                {
+                    producto.Sku, producto.Nombre, producto.Descripcion, producto.CategoriaId,
+                    producto.Costo, producto.Precio, producto.StockMinimo, producto.Activo
+                });
                 producto.Actualizar(sku, nombre, categoriaId, costo, precio, stockMinimo, descripcion);
             }
             else
             {
-                db.Productos.Add(new Producto(sku, nombre, categoriaId, costo, precio,
-                    stockMinimo, impuestoId: null, descripcion: descripcion));
+                producto = new Producto(sku, nombre, categoriaId, costo, precio,
+                    stockMinimo, impuestoId: null, descripcion: descripcion);
+                db.Productos.Add(producto);
             }
 
             await db.SaveChangesAsync(cancellationToken);
-            return new(true, id.HasValue ? "actualizado" : "creado");
+            var despues = JsonSerializer.Serialize(new
+            {
+                producto.Sku, producto.Nombre, producto.Descripcion, producto.CategoriaId,
+                producto.Costo, producto.Precio, producto.StockMinimo, producto.Activo
+            });
+            db.Auditoria.Add(new RegistroAuditoria(usuarioActualId,
+                esNuevo ? "PRODUCTO_CREADO" : "PRODUCTO_ACTUALIZADO", "PRODUCTO", producto.Id, despues, antes));
+            await db.SaveChangesAsync(cancellationToken);
+            await tx.CommitAsync(cancellationToken);
+            return new(true, esNuevo ? "creado" : "actualizado");
         }
         catch (DbUpdateException ex) when (EsViolacionUnica(ex))
         {
+            await tx.RollbackAsync(cancellationToken);
             return new(false, "sku-duplicado");
         }
         catch (ArgumentException)
         {
+            await tx.RollbackAsync(cancellationToken);
             return new(false, "datos-invalidos");
         }
     }
 
     public async Task<ResultadoCatalogo> CambiarEstadoProductoAsync(
-        long id, bool activo, CancellationToken cancellationToken = default)
+        long id, bool activo, long usuarioActualId, CancellationToken cancellationToken = default)
     {
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
+        if (!await EsAdministradorAsync(db, usuarioActualId, cancellationToken))
+            return new(false, "solo-administrador");
+
         var producto = await db.Productos.SingleOrDefaultAsync(p => p.Id == id, cancellationToken);
         if (producto is null) return new(false, "no-encontrado");
         if (activo && !await db.Categorias.AnyAsync(c => c.Id == producto.CategoriaId && c.Activo, cancellationToken))
             return new(false, "categoria-inactiva");
+
+        var antes = JsonSerializer.Serialize(new { producto.Sku, producto.Nombre, producto.Activo });
         producto.CambiarEstado(activo);
+        var despues = JsonSerializer.Serialize(new { producto.Sku, producto.Nombre, producto.Activo });
+        db.Auditoria.Add(new RegistroAuditoria(usuarioActualId,
+            activo ? "PRODUCTO_ACTIVADO" : "PRODUCTO_DESACTIVADO", "PRODUCTO", producto.Id, despues, antes));
         await db.SaveChangesAsync(cancellationToken);
+        await tx.CommitAsync(cancellationToken);
         return new(true, activo ? "reactivado" : "desactivado");
     }
+
+    private static async Task<bool> EsAdministradorAsync(
+        PosDbContext db, long usuarioId, CancellationToken cancellationToken)
+        => usuarioId > 0 && await db.Usuarios.AsNoTracking().AnyAsync(
+            u => u.Id == usuarioId && u.Activo && u.Rol != null && u.Rol.Nombre == NombresDeRol.Administrador,
+            cancellationToken);
 
     private static bool DecimalValido(decimal valor, int decimales, decimal maximo)
         => valor >= 0 && valor <= maximo && decimal.Round(valor, decimales) == valor;

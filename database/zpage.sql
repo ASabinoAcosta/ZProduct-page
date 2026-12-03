@@ -290,6 +290,35 @@ CREATE TABLE abonos (
 COMMENT ON TABLE abonos IS 'Pagos parciales/totales de CxC. Append-only: se anulan, no se borran.';
 
 -- ============================================================
+-- 5.1 REEMBOLSOS POR ANULACIÓN TOTAL
+-- ============================================================
+
+CREATE TABLE reembolsos (
+    id                bigint        GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    venta_id          bigint        NOT NULL REFERENCES ventas(id) ON DELETE RESTRICT,
+    pago_venta_id     bigint        REFERENCES pagos_venta(id) ON DELETE RESTRICT,
+    abono_id          bigint        REFERENCES abonos(id) ON DELETE RESTRICT,
+    monto             numeric(12,2) NOT NULL,
+    metodo_reembolso  varchar(20)   NOT NULL,
+    motivo            varchar(255)  NOT NULL,
+    usuario_id        bigint        NOT NULL REFERENCES usuarios(id) ON DELETE RESTRICT,
+    fecha             timestamptz   NOT NULL DEFAULT now(),
+
+    CONSTRAINT chk_reembolsos_monto CHECK (monto > 0),
+    CONSTRAINT chk_reembolsos_metodo CHECK (
+        metodo_reembolso IN ('EFECTIVO','TARJETA','TRANSFERENCIA','OTRO')
+    ),
+    CONSTRAINT chk_reembolsos_origen CHECK (
+        (pago_venta_id IS NOT NULL AND abono_id IS NULL) OR
+        (pago_venta_id IS NULL AND abono_id IS NOT NULL)
+    ),
+    CONSTRAINT chk_reembolsos_motivo CHECK (length(trim(motivo)) > 0)
+);
+
+COMMENT ON TABLE reembolsos IS 'Registro append-only de dinero devuelto al anular una venta. Cada reembolso referencia el pago o abono original.';
+COMMENT ON COLUMN reembolsos.metodo_reembolso IS 'Método del cobro original utilizado como vía de devolución en el MVP.';
+
+-- ============================================================
 -- 6. INVENTARIO
 -- ============================================================
 
@@ -342,6 +371,13 @@ CREATE INDEX idx_cxc_saldo_pendiente  ON cuentas_por_cobrar (saldo_pendiente)
 
 -- Abonos por cuenta (RF-13)
 CREATE INDEX idx_abonos_cuenta        ON abonos (cuenta_por_cobrar_id, fecha DESC);
+
+-- Reembolsos vinculados a anulaciones (una devolución por cobro original).
+CREATE INDEX idx_reembolsos_venta_fecha ON reembolsos (venta_id, fecha DESC);
+CREATE UNIQUE INDEX uq_reembolsos_pago ON reembolsos (pago_venta_id)
+    WHERE pago_venta_id IS NOT NULL;
+CREATE UNIQUE INDEX uq_reembolsos_abono ON reembolsos (abono_id)
+    WHERE abono_id IS NOT NULL;
 
 -- Auditoría (RNF-08)
 CREATE INDEX idx_auditoria_entidad    ON auditoria (entidad, entidad_id);

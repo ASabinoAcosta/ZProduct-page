@@ -1,8 +1,10 @@
+using System.Text.Json;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using ZProduct.Application.Seguridad;
 using ZProduct.Domain.Seguridad;
+using ZProduct.Domain.Auditoria;
 using ZProduct.Infrastructure.Persistencia;
 
 namespace ZProduct.Infrastructure.Seguridad;
@@ -36,6 +38,8 @@ public sealed class AutenticacionService(
             usuario.CambiarPasswordHash(passwordHasher.HashPassword(usuario, password));
 
         usuario.RegistrarAcceso();
+        db.Auditoria.Add(new RegistroAuditoria(usuario.Id, "INICIO_SESION", "USUARIO", usuario.Id,
+            JsonSerializer.Serialize(new { usuario.Username, Rol = usuario.Rol.Nombre })));
         await db.SaveChangesAsync(cancellationToken);
 
         return new UsuarioAutenticado(usuario.Id, usuario.Nombre, usuario.Username, usuario.Rol.Nombre);
@@ -45,6 +49,23 @@ public sealed class AutenticacionService(
     {
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
         return !await db.Usuarios.AnyAsync(cancellationToken);
+    }
+
+    public async Task RegistrarCierreSesionAsync(
+        long usuarioId, CancellationToken cancellationToken = default)
+    {
+        if (usuarioId <= 0) return;
+
+        await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var usuario = await db.Usuarios.AsNoTracking()
+            .Where(u => u.Id == usuarioId)
+            .Select(u => new { u.Id, u.Username, u.Nombre })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (usuario is null) return;
+
+        db.Auditoria.Add(new RegistroAuditoria(usuario.Id, "CIERRE_SESION", "USUARIO", usuario.Id,
+            JsonSerializer.Serialize(new { usuario.Username, usuario.Nombre })));
+        await db.SaveChangesAsync(cancellationToken);
     }
 
     public async Task<ResultadoRegistroInicial> CrearAdministradorInicialAsync(
@@ -97,6 +118,9 @@ public sealed class AutenticacionService(
         db.Usuarios.Add(usuario);
         try
         {
+            await db.SaveChangesAsync(cancellationToken);
+            db.Auditoria.Add(new RegistroAuditoria(usuario.Id, "ADMINISTRADOR_INICIAL_CREADO", "USUARIO", usuario.Id,
+                JsonSerializer.Serialize(new { usuario.Nombre, usuario.Username, usuario.Email, Rol = NombresDeRol.Administrador })));
             await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
         }

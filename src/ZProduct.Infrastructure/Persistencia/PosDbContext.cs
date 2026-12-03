@@ -29,6 +29,7 @@ public class PosDbContext : DbContext
     public DbSet<Venta> Ventas => Set<Venta>();
     public DbSet<DetalleVenta> DetallesVenta => Set<DetalleVenta>();
     public DbSet<PagoVenta> PagosVenta => Set<PagoVenta>();
+    public DbSet<Reembolso> Reembolsos => Set<Reembolso>();
     public DbSet<MovimientoInventario> MovimientosInventario => Set<MovimientoInventario>();
     public DbSet<RegistroAuditoria> Auditoria => Set<RegistroAuditoria>();
     public DbSet<Cliente> Clientes => Set<Cliente>();

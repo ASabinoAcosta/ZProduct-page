@@ -27,6 +27,18 @@ public class ConexionPostgreSqlTests
     }
 
     [Fact]
+    public async Task MigracionRF15_CreaLaTablaDeReembolsosEnPos()
+    {
+        await using var conexion = new NpgsqlConnection(ConfiguracionDePruebas.ObtenerCadenaDeConexion());
+        await conexion.OpenAsync();
+
+        var existe = await EjecutarEscalarAsync<bool>(conexion,
+            "SELECT to_regclass('pos.reembolsos') IS NOT NULL;");
+        Assert.True(existe,
+            "No existe pos.reembolsos. En una base existente, ejecuta database/migrations/001_crear_reembolsos.sql antes de probar RF-15.");
+    }
+
+    [Fact]
     public async Task ConsultaReal_LeeLosRolesDeLaTablaExistente()
     {
         // Consulta EF Core normal. Si el mapeo de columnas es correcto, EF genera

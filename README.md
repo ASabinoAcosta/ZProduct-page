@@ -2,7 +2,7 @@
 
 Sistema de punto de venta para tienda minorista. Tecnologías: .NET 10, ASP.NET Core, Blazor Web App (Interactive Server), Entity Framework Core y PostgreSQL 18.
 
-> **Estado:** Hitos 0–1 y Bloques 1–4 verificados localmente por la usuaria. Bloque 5 (reportes) implementado en código y pendiente de verificación local. Consulta `ESTADO_PROYECTO.md`.
+> **Estado:** Bloques 1–5 y corrección de impresión validados por la usuaria. Esta entrega incorpora auditoría ampliada, filtros RF-14, scripts de respaldo, anulación total y registro de reembolsos. El código y la migración SQL requieren validación local; consulta `ESTADO_PROYECTO.md`.
 
 ## 1. Requisitos
 
@@ -27,6 +27,16 @@ dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Host=localhost;Po
 Sustituye `TU_CONTRASEÑA` por la contraseña local de PostgreSQL. No compartas la salida de `dotnet user-secrets list`, porque muestra el valor completo.
 
 El proyecto web utiliza el identificador de User Secrets `5389a045-6d10-4be0-a1f1-a6845087bdfd`. Las pruebas de integración comparten ese identificador.
+
+### 3.1 Migración requerida para una base existente
+
+La versión de cierre añade `pos.reembolsos`. Si tu base `zpage` fue creada con el SQL anterior (16 tablas), primero genera un backup y aplica una sola vez:
+
+```powershell
+psql -v ON_ERROR_STOP=1 -U postgres -d zpage -f .\database\migrations\001_crear_reembolsos.sql
+```
+
+Comprueba en pgAdmin que `SELECT to_regclass('pos.reembolsos');` devuelve `pos.reembolsos`. La aplicación y las pruebas nuevas consultan esta tabla; por tanto, aplícala antes de iniciar esta versión o ejecutar `dotnet test`. No vuelvas a ejecutar el SQL completo sobre la base activa. En una base nueva, el `database/zpage.sql` actualizado ya crea las 17 tablas.
 
 ## 4. Primer inicio y autenticación
 
@@ -91,11 +101,64 @@ La página `/reportes` está reservada al Administrador y consulta datos reales 
 
 Los filtros de fecha interpretan el día comercial en la zona `America/Santo_Domingo`. Para esta versión MVP, la tabla de productos vendidos muestra el Top 100; movimientos hasta 500; y las tablas de inventario, catálogo y detalle de cuentas hasta 1,000 filas. Los indicadores y consolidados no dependen de esos límites visuales. El servicio vuelve a comprobar el rol de Administrador en el servidor.
 
-**Estado del Bloque 5:** implementado en código; pendiente de restore, build, tests e inspección manual en el equipo local. No se afirma compilación hasta recibir esa verificación.
+**Estado del Bloque 5:** la usuaria confirmó que los reportes funcionan correctamente y que la vista de impresión/Guardar como PDF ya no sale vacía. También se corrigió una consulta de agrupación que EF Core no podía traducir; la última versión probada por la usuaria incluye esa corrección.
 
-Siguen pendientes decisiones de impuestos (DP-01), descuentos (DP-02), anulaciones/devoluciones y reembolsos (DP-04), turnos de caja (DP-05), formato final del comprobante (DP-06), identificación por código de barras (DP-07), política de unidades/fracciones (DP-08), compras/recepciones desde proveedores (DP-09) y despliegue (DP-10). Un producto con `impuesto_id` asignado queda bloqueado para vender hasta definir cómo aplicar el impuesto.
+Siguen pendientes decisiones de impuestos (DP-01), descuentos (DP-02), turnos de caja (DP-05), formato final del comprobante (DP-06), identificación por código de barras (DP-07), política de unidades/fracciones (DP-08), compras/recepciones desde proveedores (DP-09) y despliegue (DP-10). La anulación total (RF-15) se incorpora en esta entrega con registro estructurado de reembolsos; las devoluciones parciales quedan fuera del MVP. Un producto con `impuesto_id` asignado queda bloqueado para vender hasta definir cómo aplicar el impuesto.
 
-## 9. Ejecutar
+## 9. Auditoría e historial de ventas (cierre MVP)
+
+- `/auditoria` es una pantalla de solo lectura reservada al Administrador. Permite filtrar por entidad, acción y usuario, y consultar los snapshots JSON «antes/después».
+- Se registran eventos relevantes de inicio/cierre de sesión, alta y edición de usuarios, productos, categorías, clientes y proveedores, ventas, movimientos de inventario, abonos y anulaciones. Las contraseñas y sus hashes nunca se incluyen en los snapshots.
+- El historial `/ventas` incorpora filtros por fechas, número de venta, cliente, cajero, modalidad y método de pago. Las fechas se interpretan con la zona horaria de Santo Domingo. El servicio sigue restringiendo al Cajero a sus propias ventas.
+
+Estos cambios forman parte de la entrega de cierre. La auditoría, los filtros y la restauración deben validarse localmente; esta entrega añade también anulación total y registro de reembolsos.
+
+### 9.1 Anulación total de ventas (RF-15)
+
+- Solo Administrador puede anular una venta completada; el servidor vuelve a comprobar rol y estado.
+- Se exige motivo. La venta, sus detalles, cobros y movimientos originales se conservan; se cambia el estado a `ANULADA` y se registran usuario/fecha. El Administrador confirma que los artículos fueron recuperados físicamente y están aptos para volver al inventario.
+- Se restituyen las cantidades vendidas mediante movimientos `ENTRADA` con referencia `ANULACION` dentro de la misma transacción.
+- En contado se registra un reembolso por cada pago original. En crédito se registran reembolsos por los abonos activos, se marcan esos abonos como `ANULADO` y se anula la cuenta por cobrar. El saldo aún no cobrado se cancela; no es dinero reembolsado.
+- La aplicación registra el reembolso y el método asociado al cobro original, pero no entrega efectivo ni ejecuta reversos bancarios/tarjeta. Esa devolución real debe realizarse fuera de ZProduct y confirmarse antes de confirmar la anulación.
+- Solo se soporta anulación total. No se admiten devoluciones parciales ni una segunda anulación.
+- El proceso bloquea la venta, la cuenta (si aplica) y los productos, y guarda venta, reembolsos, abonos, cuenta, inventario y auditoría en una transacción PostgreSQL.
+
+#### Actualizar una base existente
+
+Antes de aplicar el cambio, genera un respaldo y verifica que se pueda restaurar en una base de pruebas. Luego ejecuta una sola vez:
+
+```powershell
+psql -v ON_ERROR_STOP=1 -U postgres -d zpage -f .\database\migrations\001_crear_reembolsos.sql
+```
+
+Comprueba en pgAdmin que exista `pos.reembolsos`. No ejecutes de nuevo `database/zpage.sql` sobre una base que ya contiene datos. En una instalación nueva, el SQL completo actualizado ya crea la tabla `reembolsos`.
+
+## 10. Respaldo y recuperación
+
+Generar respaldo manual de `zpage`:
+
+```powershell
+.\scripts\Backup-ZProduct.ps1 -Database zpage -Username postgres
+```
+
+Probar restauración en una base independiente:
+
+```powershell
+.\scripts\Restore-ZProduct.ps1 -BackupFile ".\backups\zpage-AAAAMMDD-HHMMSS.dump" -TargetDatabase zpage_restore_test -Username postgres
+```
+
+Los scripts requieren `pg_dump`, `createdb` y `pg_restore` en `PATH`. La restauración no elimina bases existentes y no permite usar `zpage` como destino. Ver `docs/OPERACION_Y_RESPALDOS.md`. La primera restauración de prueba aún debe ejecutarse localmente; tener un `.dump` no demuestra por sí solo que sea restaurable.
+
+## 11. Documentación de entrega
+
+- `ESTADO_PROYECTO.md`: estado vigente y registro histórico.
+- `docs/CHECKLIST_ENTREGA_MVP.md`: matriz de requisitos y pruebas de aceptación.
+- `docs/GUIA_DE_PRESENTACION.md`: secuencia recomendada de demostración.
+- `docs/OPERACION_Y_RESPALDOS.md`: copia de seguridad y recuperación.
+
+La carpeta hermana `../proyectyopos/` conserva los borradores y referencias visuales originales. Sus archivos son material histórico/de diseño; la única fuente SQL vigente es `database/zpage.sql` dentro de esta carpeta `ZProduct`.
+
+## 12. Ejecutar
 
 **Desde Visual Studio:** pulsa F5 con el perfil `https`. La aplicación usa `https://localhost:7080`.
 
@@ -107,7 +170,7 @@ dotnet build ZProduct.sln
 dotnet run --project src/ZProduct.Web --launch-profile https
 ```
 
-## 10. Pruebas
+## 13. Pruebas
 
 ```powershell
 dotnet test ZProduct.sln
@@ -153,7 +216,7 @@ Después de compilar y ejecutar las pruebas, prueba manualmente:
 - En cuentas por cobrar, verificar que los totales y el consolidado por cliente incluyan todas las cuentas filtradas aunque el detalle visual se limite a 1,000.
 - Intentar abrir `/reportes` con un Cajero; el acceso debe rechazarse.
 
-## 11. Arquitectura y dependencias
+## 14. Arquitectura y dependencias
 
 ```text
 ZProduct.Web ───────────────► ZProduct.Application ───► ZProduct.Domain
@@ -166,7 +229,7 @@ ZProduct.IntegrationTests ──► ZProduct.Infrastructure, ZProduct.Domain
 
 `Domain` no conoce EF Core ni ASP.NET Core. `Application` define contratos. `Infrastructure` implementa persistencia, autenticación y consultas. `Web` configura cookies, endpoints HTTP y componentes Blazor.
 
-## 12. Estructura principal
+## 15. Estructura principal
 
 ```text
 ZProduct/
@@ -211,12 +274,19 @@ ZProduct/
     └── ZProduct.IntegrationTests/
 ```
 
-## 13. Base de datos y decisiones que se mantienen
+## 16. Base de datos y decisiones que se mantienen
 
 - `database/zpage.sql` es la fuente de verdad y no se modifica desde la aplicación.
 - No se utilizan migraciones de EF Core ni `EnsureCreated`.
-- El esquema PostgreSQL es `pos` y contiene las 16 tablas originales.
+- El esquema PostgreSQL es `pos`. El SQL actualizado contiene las 16 tablas originales más `reembolsos` (17 en total). En bases existentes debe ejecutarse la migración incremental `database/migrations/001_crear_reembolsos.sql`; no debe volver a ejecutarse el SQL completo sobre `zpage`.
 - Los roles iniciales `Administrador` y `Cajero` ya están sembrados en `pos.roles`.
 - No se incorpora ASP.NET Core Identity con su esquema predeterminado.
 - `FuenteSara-Regular.otf` es una fuente original creada por la usuaria y se incluye en `wwwroot/fonts/`. Perpetua no venía incluida en el ZIP; se utiliza una pila serif de respaldo en CSS.
 - El comentario de `password_hash` en el SQL menciona Argon2id/bcrypt, mientras que la implementación aprobada utiliza `PasswordHasher<TUser>` (PBKDF2). El SQL permanece intacto; esta diferencia documental debe tenerse presente.
+
+
+### Corrección de impresión (3 de diciembre de 2026)
+Se aisló el CSS de impresión del comprobante para que no oculte los cuatro tipos de reportes. Ventas usa `zproductPrint.receipt`; Reportes usa `zproductPrint.report`. Se versionaron `app.css` y `site.js` para invalidar archivos antiguos en caché. **La usuaria confirmó que los reportes imprimen y se guardan como PDF correctamente.**
+
+### Cierre MVP (3 de diciembre de 2026)
+Esta entrega de cierre añade auditoría ampliada, filtros independientes RF-14, scripts manuales de respaldo/recuperación y anulación total con reembolsos registrados en `pos.reembolsos`. La migración incremental debe aplicarse a las bases existentes antes de ejecutar las nuevas consultas/operaciones. Las devoluciones parciales y las operaciones bancarias/físicas de devolución no se automatizan: ZProduct deja constancia del importe y método, pero la entrega real de dinero se realiza fuera del sistema.

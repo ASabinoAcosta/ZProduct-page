@@ -168,8 +168,8 @@ else
         cargando = true;
         try
         {
-            usuarios = (await UsuariosService.ListarUsuariosAsync(busqueda, incluirInactivos)).ToList();
-            roles = (await UsuariosService.ObtenerRolesAsync()).ToList();
+            usuarios = (await UsuariosService.ListarUsuariosAsync(busqueda, incluirInactivos, usuarioActualId)).ToList();
+            roles = (await UsuariosService.ObtenerRolesAsync(usuarioActualId)).ToList();
         }
         catch
         {
@@ -228,6 +228,7 @@ else
                     "no-puede-cambiar-su-propio-rol" => "No puedes cambiar el rol de tu propia cuenta.",
                     "no-encontrado" => "El usuario ya no existe. Actualiza la lista.",
                     "rol-no-encontrado" => "El rol seleccionado ya no existe.",
+                    "solo-administrador" => "La operación requiere permisos de Administrador.",
                     _ => "Revisa los datos. El nombre admite 150 caracteres, el usuario 50 y la contraseña al menos 8."
                 }, true);
                 return;

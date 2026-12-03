@@ -1,0 +1,176 @@
+@page "/auditoria"
+@attribute [Authorize(Roles = "Administrador")]
+@inject IAuditoriaService ServicioAuditoria
+@inject AuthenticationStateProvider AuthenticationStateProvider
+
+<PageTitle>Auditoría · ZProduct</PageTitle>
+
+<section class="page-heading">
+    <div>
+        <p class="dashboard-eyebrow">CONTROL Y TRAZABILIDAD</p>
+        <h1>Auditoría</h1>
+        <p>Historial de operaciones relevantes. Los registros son de consulta y no se pueden modificar ni eliminar desde ZProduct.</p>
+    </div>
+</section>
+
+@if (!string.IsNullOrWhiteSpace(mensaje))
+{
+    <div class="feedback-message feedback-error" role="alert">@mensaje</div>
+}
+
+<section class="audit-filters">
+    <div class="search-box">
+        <label for="audit-entity">Entidad</label>
+        <select id="audit-entity" @bind="entidad">
+            <option value="">Todas</option>
+            <option value="VENTA">Ventas</option>
+            <option value="PRODUCTO">Productos</option>
+            <option value="CATEGORIA">Categorías</option>
+            <option value="USUARIO">Usuarios</option>
+            <option value="CLIENTE">Clientes</option>
+            <option value="PROVEEDOR">Proveedores</option>
+            <option value="CUENTA_POR_COBRAR">Cuentas por cobrar</option>
+        </select>
+    </div>
+    <div class="search-box">
+        <label for="audit-action">Acción</label>
+        <input id="audit-action" @bind="accion" @bind:event="oninput" maxlength="50" placeholder="Ej. PRODUCTO_ACTUALIZADO" />
+    </div>
+    <div class="search-box">
+        <label for="audit-user">Usuario responsable</label>
+        <input id="audit-user" @bind="usuario" @bind:event="oninput" placeholder="Nombre o username" />
+    </div>
+    <button class="btn-secondary" @onclick="BuscarAsync" disabled="@cargando">Filtrar</button>
+    <button class="btn-text" @onclick="LimpiarAsync" disabled="@cargando">Limpiar</button>
+</section>
+
+@if (cargando)
+{
+    <div class="empty-panel">Cargando registros de auditoría...</div>
+}
+else if (registros.Count == 0)
+{
+    <div class="empty-panel">
+        <strong>No hay registros para estos filtros.</strong>
+        <span>Las operaciones auditadas aparecerán aquí después de realizarse.</span>
+    </div>
+}
+else
+{
+    <div class="audit-summary">
+        <span><strong>@total.ToString("N0")</strong> registros encontrados</span>
+        <span>Página @pagina de @TotalPaginas</span>
+    </div>
+    <div class="data-table-wrap">
+        <table class="data-table audit-table">
+            <thead>
+                <tr><th>Fecha</th><th>Responsable</th><th>Acción</th><th>Entidad</th><th>Registro</th><th>Detalles</th></tr>
+            </thead>
+            <tbody>
+                @foreach (var registro in registros)
+                {
+                    <tr>
+                        <td>@registro.Fecha.ToLocalTime().ToString("dd/MM/yyyy HH:mm:ss")</td>
+                        <td><strong>@registro.UsuarioNombre</strong><small class="cell-subtitle">@string.Concat("@", registro.Username)</small></td>
+                        <td><span class="audit-action">@registro.Accion</span></td>
+                        <td>@registro.Entidad</td>
+                        <td>@(registro.EntidadId?.ToString() ?? "—")</td>
+                        <td>
+                            @if (registro.DatosAntesJson is not null || registro.DatosDespuesJson is not null)
+                            {
+                                <details class="audit-details">
+                                    <summary>Ver cambios</summary>
+                                    <div class="audit-json-grid">
+                                        @if (registro.DatosAntesJson is not null)
+                                        {
+                                            <div><strong>Antes</strong><pre>@registro.DatosAntesJson</pre></div>
+                                        }
+                                        @if (registro.DatosDespuesJson is not null)
+                                        {
+                                            <div><strong>Después</strong><pre>@registro.DatosDespuesJson</pre></div>
+                                        }
+                                    </div>
+                                </details>
+                            }
+                            else
+                            {
+                                <span class="cell-subtitle">Sin detalle adicional</span>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    <div class="audit-pagination">
+        <button class="btn-secondary" @onclick="PaginaAnteriorAsync" disabled="@(pagina <= 1 || cargando)">Anterior</button>
+        <span>@registros.Count de @total.ToString("N0") registros de esta búsqueda</span>
+        <button class="btn-secondary" @onclick="PaginaSiguienteAsync" disabled="@(pagina >= TotalPaginas || cargando)">Siguiente</button>
+    </div>
+}
+
+@code {
+    private List<RegistroAuditoriaListado> registros = [];
+    private string entidad = string.Empty;
+    private string accion = string.Empty;
+    private string usuario = string.Empty;
+    private string? mensaje;
+    private long usuarioActualId;
+    private int pagina = 1;
+    private int total;
+    private bool cargando = true;
+
+    private int TotalPaginas => Math.Max(1, (int)Math.Ceiling(total / 50d));
+
+    protected override async Task OnInitializedAsync()
+    {
+        var estado = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+        long.TryParse(estado.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, out usuarioActualId);
+        await CargarAsync();
+    }
+
+    private async Task CargarAsync()
+    {
+        cargando = true;
+        mensaje = null;
+        try
+        {
+            var resultado = await ServicioAuditoria.ListarAsync(
+                usuarioActualId, entidad, accion, usuario, pagina);
+            registros = resultado.Registros.ToList();
+            total = resultado.Total;
+            pagina = resultado.Pagina;
+        }
+        catch
+        {
+            mensaje = "No se pudo consultar la auditoría. Comprueba la conexión y vuelve a intentarlo.";
+        }
+        finally
+        {
+            cargando = false;
+        }
+    }
+
+    private async Task BuscarAsync()
+    {
+        pagina = 1;
+        await CargarAsync();
+    }
+
+    private async Task LimpiarAsync()
+    {
+        entidad = accion = usuario = string.Empty;
+        pagina = 1;
+        await CargarAsync();
+    }
+
+    private async Task PaginaAnteriorAsync()
+    {
+        if (pagina > 1) { pagina--; await CargarAsync(); }
+    }
+
+    private async Task PaginaSiguienteAsync()
+    {
+        if (pagina < TotalPaginas) { pagina++; await CargarAsync(); }
+    }
+}

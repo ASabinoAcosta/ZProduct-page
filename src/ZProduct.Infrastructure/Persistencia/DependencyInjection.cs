@@ -18,7 +18,9 @@ using ZProduct.Application.CuentasPorCobrar;
 using ZProduct.Infrastructure.Comercial;
 using ZProduct.Infrastructure.CuentasPorCobrar;
 using ZProduct.Application.Reportes;
+using ZProduct.Application.Auditoria;
 using ZProduct.Infrastructure.Reportes;
+using ZProduct.Infrastructure.Auditoria;
 
 namespace ZProduct.Infrastructure.Persistencia;
 
@@ -52,6 +54,7 @@ public static class DependencyInjection
         services.AddScoped<IProveedoresService, ProveedoresService>();
         services.AddScoped<ICuentasPorCobrarService, CuentasPorCobrarService>();
         services.AddScoped<IReportesService, ReportesService>();
+        services.AddScoped<IAuditoriaService, AuditoriaService>();
         return services;
     }
 }

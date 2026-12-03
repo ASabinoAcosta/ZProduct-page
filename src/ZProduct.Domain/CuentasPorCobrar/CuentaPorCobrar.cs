@@ -38,6 +38,22 @@ public sealed class CuentaPorCobrar
         if (SaldoPendiente == 0) Estado = "PAGADA";
     }
 
+    /// <summary>
+    /// Cancela el saldo pendiente por anulación de la venta de origen.
+    /// El saldo se conserva en la auditoría antes del cambio; la cuenta queda sin deuda exigible.
+    /// </summary>
+    public void Anular()
+    {
+        if (Estado == "ANULADA")
+            throw new InvalidOperationException("La cuenta por cobrar ya está anulada.");
+        if (Estado is not ("PENDIENTE" or "PAGADA"))
+            throw new InvalidOperationException("El estado de la cuenta no permite anularla.");
+
+        SaldoPendiente = 0m;
+        Estado = "ANULADA";
+        UpdatedAt = DateTime.UtcNow;
+    }
+
     private static bool DineroValido(decimal value)
         => value >= 0 && value <= 9999999999.99m && decimal.Round(value, 2) == value;
 }

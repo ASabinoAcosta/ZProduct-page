@@ -1,6 +1,7 @@
 @page "/categorias"
 @attribute [Authorize(Roles = "Administrador")]
 @inject ICatalogoService Catalogo
+@inject AuthenticationStateProvider AuthenticationStateProvider
 @inject IJSRuntime JS
 
 <PageTitle>Categorías · ZProduct</PageTitle>
@@ -108,8 +109,14 @@ else
     private bool guardando;
     private bool esError;
     private string? mensaje;
+    private long usuarioActualId;
 
-    protected override async Task OnInitializedAsync() => await CargarAsync();
+    protected override async Task OnInitializedAsync()
+    {
+        var estado = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+        long.TryParse(estado.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, out usuarioActualId);
+        await CargarAsync();
+    }
 
     private async Task CargarAsync()
     {
@@ -145,13 +152,14 @@ else
         try
         {
             var esEdicion = modelo.Id.HasValue;
-            var resultado = await Catalogo.GuardarCategoriaAsync(modelo.Id, modelo.Nombre, modelo.Descripcion);
+            var resultado = await Catalogo.GuardarCategoriaAsync(modelo.Id, modelo.Nombre, modelo.Descripcion, usuarioActualId);
             if (!resultado.Exitoso)
             {
                 MostrarMensaje(resultado.Codigo switch
                 {
                     "nombre-duplicado" => "Ya existe una categoría con ese nombre. Incluso las inactivas conservan su nombre.",
                     "no-encontrada" => "La categoría ya no existe. Actualiza la lista.",
+                    "solo-administrador" => "La operación requiere permisos de Administrador.",
                     _ => "Revisa los datos introducidos. El nombre admite hasta 100 caracteres y la descripción 255."
                 }, true);
                 return;
@@ -173,7 +181,7 @@ else
         var accion = categoria.Activo ? "desactivar" : "reactivar";
         if (!await JS.InvokeAsync<bool>("confirm", $"¿Deseas {accion} la categoría '{categoria.Nombre}'?")) return;
 
-        var resultado = await Catalogo.CambiarEstadoCategoriaAsync(categoria.Id, !categoria.Activo);
+        var resultado = await Catalogo.CambiarEstadoCategoriaAsync(categoria.Id, !categoria.Activo, usuarioActualId);
         if (!resultado.Exitoso)
         {
             MostrarMensaje(resultado.Codigo == "categoria-con-productos-activos"
